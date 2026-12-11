@@ -15,7 +15,11 @@ export function createBridgeServer({ core, academic, codeExecutor, publicDir = j
     try {
       if (request.method === 'GET' && url.pathname === '/api/status') return json(response, 200, { ok: true, service: 'chat-dotz-bridge', connectors: await core.connectorStatus(), codeExecutor: codeExecutor.status(), academicSources: await core.store.list('academic_sources') });
       if (request.method === 'GET' && url.pathname === '/api/public-config') return json(response, 200, { supabaseUrl: process.env.SUPABASE_URL ?? null, supabaseAnonKey: process.env.SUPABASE_ANON_KEY ?? null, developmentAuth: process.env.BRIDGE_AUTH_MODE === 'development' });
-      if (request.method === 'POST' && url.pathname === '/mcp') return json(response, 200, await handleMcp(core, await body(request)));
+      if (request.method === 'POST' && url.pathname === '/mcp') {
+        const user = await auth(request); const payload = await body(request);
+        if (payload.method === 'tools/call') payload.params = { ...payload.params, arguments: { ...(payload.params?.arguments ?? {}), userId: user.id } };
+        return json(response, 200, await handleMcp(core, payload));
+      }
       if (url.pathname.startsWith('/api/')) {
         const user = await auth(request); const input = request.method === 'GET' ? Object.fromEntries(url.searchParams) : await body(request);
         if (request.method === 'POST' && url.pathname === '/api/messages') return json(response, 200, await core.sendMessage({ ...input, userId: user.id }));

@@ -1,16 +1,16 @@
 export const mcpTools = [
   ['list_capabilities', 'Lista capacidades expostas e sua disponibilidade', {}],
-  ['summon_assistant', 'Chama ChatGPT ou Dótz com contexto da thread', { userId: 'string', threadId: 'string', originAssistant: 'string', target: 'string', message: 'string' }],
-  ['send_message', 'Registra mensagem e detecta menções', { userId: 'string', threadId: 'string', originAssistant: 'string', content: 'string' }],
-  ['read_shared_context', 'Lê contexto autorizado da thread', { userId: 'string', threadId: 'string' }],
-  ['save_memory', 'Salva memória versionada e deduplicada', { userId: 'string', content: 'string' }],
-  ['create_task', 'Cria tarefa vinculada à thread', { userId: 'string', threadId: 'string', title: 'string' }],
-  ['update_task', 'Atualiza tarefa com nova versão', { userId: 'string', taskId: 'string', patch: 'object' }],
-  ['attach_file', 'Registra arquivo já salvo em storage autorizado', { userId: 'string', threadId: 'string', name: 'string', storagePath: 'string' }],
-  ['report_result', 'Devolve resultado assíncrono de um handoff', { userId: 'string', handoffId: 'string', correlationId: 'string', content: 'string' }],
+  ['summon_assistant', 'Chama ChatGPT ou Dótz com contexto da thread', { threadId: 'string', originAssistant: 'string', target: 'string', message: 'string' }],
+  ['send_message', 'Registra mensagem e detecta menções', { threadId: 'string', originAssistant: 'string', content: 'string' }],
+  ['read_shared_context', 'Lê contexto autorizado da thread', { threadId: 'string' }],
+  ['save_memory', 'Salva memória versionada e deduplicada', { content: 'string' }],
+  ['create_task', 'Cria tarefa vinculada à thread', { threadId: 'string', title: 'string' }],
+  ['update_task', 'Atualiza tarefa com nova versão', { taskId: 'string', patch: 'object' }],
+  ['attach_file', 'Registra arquivo já salvo em storage autorizado', { threadId: 'string', name: 'string', storagePath: 'string' }],
+  ['report_result', 'Devolve resultado assíncrono de um handoff', { handoffId: 'string', correlationId: 'string', content: 'string' }],
   ['get_connector_status', 'Mostra saúde e modo dos conectores', {}],
-  ['run_workflow', 'Executa fluxo aprovado', { userId: 'string', workflowId: 'string', input: 'object' }],
-  ['get_audit_history', 'Lê auditoria da conta/thread', { userId: 'string', threadId: 'string' }]
+  ['run_workflow', 'Executa fluxo aprovado', { workflowId: 'string', input: 'object' }],
+  ['get_audit_history', 'Lê auditoria da conta/thread', { threadId: 'string' }]
 ].map(([name, description, properties]) => ({ name, description, inputSchema: { type: 'object', properties: Object.fromEntries(Object.entries(properties).map(([key, type]) => [key, { type }])), additionalProperties: true } }));
 
 const result = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value });
