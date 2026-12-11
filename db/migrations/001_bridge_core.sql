@@ -106,7 +106,7 @@ create table if not exists bridge.academic_records (
 create index if not exists academic_records_search_idx on bridge.academic_records using gin(search_vector);
 
 do $$ declare t text; begin
-  foreach t in array array['connectors','connector_permissions','capabilities','threads','messages','context_snapshots','handoffs','memories','tasks','files','workflow_templates','workflow_runs','audit_events','failed_events','knowledge_items'] loop
+  foreach t in array array['assistant_identities','connectors','connector_permissions','capabilities','threads','messages','context_snapshots','handoffs','memories','tasks','files','workflow_templates','workflow_runs','audit_events','failed_events','knowledge_items','academic_sources','academic_records'] loop
     execute format('alter table bridge.%I enable row level security',t);
   end loop;
 end $$;
@@ -122,6 +122,12 @@ drop policy if exists connector_owner_permissions on bridge.connector_permission
 create policy connector_owner_permissions on bridge.connector_permissions for all to authenticated using (bridge.owns_connector(connector_id)) with check (bridge.owns_connector(connector_id));
 drop policy if exists connector_owner_capabilities on bridge.capabilities;
 create policy connector_owner_capabilities on bridge.capabilities for select to authenticated using (bridge.owns_connector(connector_id));
+drop policy if exists authenticated_read_assistants on bridge.assistant_identities;
+create policy authenticated_read_assistants on bridge.assistant_identities for select to authenticated using (true);
+drop policy if exists authenticated_read_academic_sources on bridge.academic_sources;
+create policy authenticated_read_academic_sources on bridge.academic_sources for select to authenticated using (true);
+drop policy if exists authenticated_read_academic_records on bridge.academic_records;
+create policy authenticated_read_academic_records on bridge.academic_records for select to authenticated using (deleted_at is null);
 
 revoke all on all tables in schema bridge from public, anon;
 grant select,insert,update,delete on all tables in schema bridge to authenticated;
