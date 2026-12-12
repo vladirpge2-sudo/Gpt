@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#17114d">
+  <title>Chat Dótz</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar" aria-label="Navegação principal">
+      <div class="brand"><span class="brand-mark">D</span><div><strong>Chat Dótz</strong><small>Ponte inteligente</small></div></div>
+      <nav>
+        <button class="nav active" data-view="chat">Conversa</button>
+        <button class="nav" data-view="connections">Conexões</button>
+        <button class="nav" data-view="memory">Memória</button>
+        <button class="nav" data-view="tasks">Tarefas e resultados</button>
+        <button class="nav" data-view="files">Arquivos</button>
+        <button class="nav" data-view="skills">Habilidades e fluxos</button>
+        <button class="nav" data-view="audit">Auditoria</button>
+        <button class="nav" data-view="privacy">Privacidade</button>
+      </nav>
+      <div id="health" class="health" aria-live="polite">Verificando conectores…</div>
+    </aside>
+    <main>
+      <header class="topbar">
+        <button id="menu" class="icon-button" aria-label="Abrir menu">☰</button>
+        <div><h1 id="view-title">Conversa unificada</h1><p id="view-subtitle">Cada assistente entra apenas quando você chama.</p></div>
+        <button id="login-button" class="secondary">Entrar</button>
+      </header>
+
+      <section id="auth-panel" class="panel auth-panel" hidden>
+        <h2>Entrar com segurança</h2>
+        <form id="login-form">
+          <label for="email">E-mail</label><input id="email" name="email" type="email" autocomplete="email" required>
+          <label for="password">Senha</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+          <button type="submit">Entrar</button>
+        </form>
+        <p id="auth-state" class="state" aria-live="polite"></p>
+      </section>
+
+      <section id="chat" class="view active">
+        <div class="assistant-strip">
+          <span class="assistant chatgpt"><i></i> ChatGPT</span><span class="assistant dotz"><i></i> Dótz</span>
+          <span class="independent">Independentes por padrão</span>
+        </div>
+        <div id="messages" class="messages" aria-live="polite">
+          <article class="message system"><strong>Chat Dótz</strong><p>Escreva normalmente. Para chamar o outro assistente, use <b>@Dótz</b>, <b>@ChatGPT</b> ou o botão abaixo.</p></article>
+        </div>
+        <form id="composer" class="composer">
+          <div class="summon-row">
+            <button type="button" class="chip" data-mention="@ChatGPT ">@ChatGPT</button>
+            <button type="button" class="chip" data-mention="@Dótz ">@Dótz</button>
+            <button type="button" id="summon-other" class="chip emphasis">Chamar o outro</button>
+          </div>
+          <label for="message">Mensagem</label>
+          <textarea id="message" rows="3" placeholder="Converse com um assistente ou chame o outro…" required></textarea>
+          <div class="composer-actions"><button type="button" id="attach" class="secondary">Anexar</button><button type="submit">Enviar</button></div>
+          <p id="chat-state" class="state" aria-live="polite"></p>
+        </form>
+      </section>
+
+      <section id="connections" class="view panel" hidden><h2>Central de conexões</h2><div id="connector-cards" class="cards"></div></section>
+      <section id="memory" class="view panel" hidden><h2>Memória compartilhada</h2><p>Memórias têm origem, autor, escopo, permissão e versão. Correções não apagam silenciosamente a versão anterior.</p><div id="memory-list"></div></section>
+      <section id="tasks" class="view panel" hidden><h2>Tarefas e resultados</h2><div id="task-list"></div></section>
+      <section id="files" class="view panel" hidden><h2>Arquivos</h2><p>Arquivos permanecem vinculados à conversa, com autoria e checksum.</p></section>
+      <section id="skills" class="view panel" hidden><h2>Habilidades e fluxos</h2><p>Fluxos observados só se tornam automáticos depois da aprovação de Mary.</p><div id="capability-list"></div></section>
+      <section id="audit" class="view panel" hidden><h2>Histórico e auditoria</h2><button id="refresh-audit" class="secondary">Atualizar</button><pre id="audit-log"></pre></section>
+      <section id="privacy" class="view panel" hidden><h2>Permissões e privacidade</h2><p>Chaves ficam no servidor. Conectores podem ser revogados imediatamente. Dados podem ser exportados ou excluídos conforme a política da conta.</p></section>
+    </main>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
