@@ -33,6 +33,13 @@ export function createBridgeServer({ core, academic, codeExecutor, publicDir = j
         if (request.method === 'POST' && url.pathname === '/api/academic/validate') return json(response, 200, await academic.validate(input.source));
         if (request.method === 'POST' && url.pathname === '/api/academic/harvest') return json(response, 200, await academic.harvest(input.source, input.options));
         if (request.method === 'GET' && url.pathname === '/api/academic/search') return json(response, 200, await academic.search(input.q ?? '', Number(input.limit ?? 10)));
+        if (request.method === 'GET' && url.pathname.startsWith('/api/incluia/')) {
+          const category = decodeURIComponent(url.pathname.split('/').at(-1)); const result = await core.connector('incluia').listCategory(category, { cursor: Number(input.cursor ?? 0) });
+          await core.audit('incluia.category_read', { userId: user.id, category, itemCount: result.items?.length ?? 0 }); return json(response, 200, result);
+        }
+        if (request.method === 'POST' && url.pathname === '/api/incluia/import') {
+          const result = await core.connector('incluia').importBatch(input); await core.audit('incluia.batch_imported', { userId: user.id, recordCount: input.records?.length ?? 0 }); return json(response, 200, result);
+        }
         if (request.method === 'POST' && url.pathname === '/api/code/structured-change') return json(response, 202, await codeExecutor.executeStructuredChange({ ...input, userId: user.id }));
         if (request.method === 'DELETE' && url.pathname.startsWith('/api/connectors/')) { await core.revokeConnector(decodeURIComponent(url.pathname.split('/').at(-1)), user.id); return json(response, 200, { revoked: true }); }
         return json(response, 404, { error: 'Rota não encontrada.' });

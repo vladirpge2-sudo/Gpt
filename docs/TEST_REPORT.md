@@ -2,7 +2,7 @@
 
 Comando: `npm run verify`
 
-Resultado: **24 aprovados, 0 falhas, 0 pulados**. Lint, verificação estrutural e build também aprovados.
+Resultado: **26 aprovados, 0 falhas, 0 pulados**. Lint, verificação estrutural e build também aprovados.
 
 ## Cobertura aprovada com adaptadores simulados/ambiente local
 

@@ -2,12 +2,13 @@ import { JsonFileStore } from './src/bridge/store.js';
 import { BridgeCore } from './src/bridge/core.js';
 import { OpenAIConnector } from './src/bridge/connectors/openai.js';
 import { DotzConnector } from './src/bridge/connectors/dotz.js';
+import { IncluiaConnector } from './src/bridge/connectors/incluia.js';
 import { AcademicGateway } from './src/academic/oai.js';
 import { GitHubCodeExecutor } from './src/code/github-executor.js';
 import { createBridgeServer, seedDefaults } from './src/app.js';
 
 const store = await JsonFileStore.open(process.env.BRIDGE_DATA_FILE ?? './data/bridge.json');
-const core = new BridgeCore({ store, connectors: [new OpenAIConnector(), new DotzConnector()], maxHops: Number(process.env.BRIDGE_MAX_HOPS ?? 2) });
+const core = new BridgeCore({ store, connectors: [new OpenAIConnector(), new DotzConnector(), new IncluiaConnector()], maxHops: Number(process.env.BRIDGE_MAX_HOPS ?? 2) });
 await core.initialize(); await seedDefaults(store);
 const academic = new AcademicGateway({ store }); const codeExecutor = new GitHubCodeExecutor({ store });
 const server = createBridgeServer({ core, academic, codeExecutor });

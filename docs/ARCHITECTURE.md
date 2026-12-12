@@ -8,4 +8,6 @@ O Supabase é o desenho de produção: Auth, PostgreSQL, Storage e RLS por propr
 
 O `AcademicGateway` valida OAI-PMH, coleta incrementalmente, preserva checkpoint e `resumptionToken`, trata registros removidos e deduplica por DOI, Handle, identificador padrão ou fingerprint. Texto integral só deve ser baixado quando os direitos permitirem.
 
+O `IncluiaConnector` reutiliza a API bidirecional já existente no IncluIA. Leitura e escrita usam tokens distintos, somente categorias permitidas e nunca acesso direto ao banco. O Chat Dótz não replica credenciais nem contorna as políticas do produto.
+
 O `GitHubCodeExecutor` aceita mudança estruturada, cria branch isolada e PR draft. A geração de alterações por linguagem natural e o merge automático não são habilitados sem credenciais, CI, preview e política de risco comprovados.

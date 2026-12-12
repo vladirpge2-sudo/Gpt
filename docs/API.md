@@ -9,6 +9,7 @@ Todas as rotas privadas exigem `Authorization: Bearer <Supabase access token>`.
 - `POST /api/memories`, `POST /api/tasks`, `POST /api/results`.
 - `GET /api/audit?threadId=`.
 - `POST /api/academic/validate`, `POST /api/academic/harvest`, `GET /api/academic/search?q=`.
+- `GET /api/incluia/:category` e `POST /api/incluia/import`: proxy autenticado para o contrato bidirecional já existente no IncluIA.
 - `POST /api/code/structured-change`: abre branch e PR draft com arquivos completos já revisados.
 - `DELETE /api/connectors/:id`: revoga o acesso imediatamente.
 

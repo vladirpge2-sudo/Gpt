@@ -80,6 +80,7 @@ export class BridgeCore {
   async updateTask({ userId, taskId, patch }) { const task = await this.store.get('tasks', taskId); if (!task || task.userId !== userId) throw new Error('Tarefa indisponível.'); return this.store.update('tasks', taskId, { ...patch, version: task.version + 1, updatedAt: now() }); }
   async attachFile({ userId, threadId, name, storagePath, mimeType, checksum }) { return this.store.insert('files', { id: id('file'), userId, threadId, name, storagePath, mimeType, checksum, createdAt: now() }); }
   async connectorStatus() { return [...this.connectors.values()].map(connector => connector.status()); }
+  connector(connectorId) { const connector = this.connectors.get(connectorId); if (!connector) throw new Error('Conector inexistente.'); return connector; }
   async revokeConnector(connectorId, userId) { const connector = this.connectors.get(connectorId); if (!connector) throw new Error('Conector inexistente.'); connector.revoke(); await this.store.update('connectors', connectorId, { revoked: true, available: false, updatedAt: now() }); await this.audit('connector.revoked', { userId, connectorId }); }
   async exportAccount(userId) {
     const tables = ['threads', 'messages', 'context_snapshots', 'handoffs', 'memories', 'tasks', 'files', 'workflow_templates', 'workflow_runs', 'audit_events', 'failed_events', 'code_changes'];
