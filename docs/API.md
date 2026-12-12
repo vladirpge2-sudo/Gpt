@@ -20,3 +20,7 @@ Endpoint Streamable HTTP simplificado: `POST /mcp`.
 Ferramentas: `list_capabilities`, `summon_assistant`, `send_message`, `read_shared_context`, `save_memory`, `create_task`, `update_task`, `attach_file`, `report_result`, `get_connector_status`, `run_workflow`, `get_audit_history`.
 
 O retorno assíncrono do conector Dótz/Workspace Agent precisa chamar `report_result`. Um `202 Accepted` do gatilho comprova apenas o enfileiramento, não a resposta final.
+
+### Consulta do acervo da Luna
+
+`GET /api/incluia/academic/search?q=educação+inclusiva&limit=8` consulta a mesma RPC que a Luna, separada da API municipal. Habilite `BRIDGE_SHARED_ACADEMIC_ENABLED=true` somente em uma instância cuja configuração de Supabase Auth aponte para o mesmo projeto IncluIA do acervo; use a chave pública desse projeto e o token da própria sessão. Não exige chave administrativa. Use temas gerais, nunca texto de prontuário ou informação identificável. A resposta contém metadados verificados, não texto integral, e diferencia resultado vazio, recuperação parcial, lote rejeitado e indisponibilidade. Esta rota não grava no catálogo e não ativa chamada automática de agentes.
