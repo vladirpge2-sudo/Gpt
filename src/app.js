@@ -4,12 +4,13 @@ import { extname, join, normalize } from 'node:path';
 import { authenticate } from './auth.js';
 import { handleMcp } from './mcp.js';
 import { initialAcademicSources } from './academic/oai.js';
+import { createSharedAcademicReader } from './academic/shared-catalog.js';
 
 const mime = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json; charset=utf-8', '.webmanifest': 'application/manifest+json' };
 const json = (response, status, body, headers = {}) => { response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers }); response.end(JSON.stringify(body)); };
 async function body(request) { const chunks = []; let size = 0; for await (const chunk of request) { size += chunk.length; if (size > 2_000_000) throw Object.assign(new Error('Corpo excede 2 MB.'), { status: 413 }); chunks.push(chunk); } return chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}; }
 
-export function createBridgeServer({ core, academic, codeExecutor, publicDir = join(process.cwd(), 'public'), auth = authenticate } = {}) {
+export function createBridgeServer({ core, academic, codeExecutor, publicDir = join(process.cwd(), 'public'), auth = authenticate, sharedAcademicRead = createSharedAcademicReader() } = {}) {
   return createServer(async (request, response) => {
     const url = new URL(request.url, 'http://localhost');
     try {
@@ -33,6 +34,10 @@ export function createBridgeServer({ core, academic, codeExecutor, publicDir = j
         if (request.method === 'POST' && url.pathname === '/api/academic/validate') return json(response, 200, await academic.validate(input.source));
         if (request.method === 'POST' && url.pathname === '/api/academic/harvest') return json(response, 200, await academic.harvest(input.source, input.options));
         if (request.method === 'GET' && url.pathname === '/api/academic/search') return json(response, 200, await academic.search(input.q ?? '', Number(input.limit ?? 10)));
+        if (request.method === 'GET' && url.pathname === '/api/incluia/academic/search') {
+          const result = await sharedAcademicRead({ authorization: request.headers.authorization, authMode: user.mode, query: input.q, limit: Number(input.limit ?? 8) });
+          return json(response, 200, result);
+        }
         if (request.method === 'GET' && url.pathname.startsWith('/api/incluia/')) {
           const category = decodeURIComponent(url.pathname.split('/').at(-1)); const result = await core.connector('incluia').listCategory(category, { cursor: Number(input.cursor ?? 0) });
           await core.audit('incluia.category_read', { userId: user.id, category, itemCount: result.items?.length ?? 0 }); return json(response, 200, result);
