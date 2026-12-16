@@ -44,6 +44,7 @@
       <section id="chat" class="view active">
         <div class="assistant-strip">
           <span class="assistant chatgpt"><i></i> ChatGPT</span><span class="assistant dotz"><i></i> Dótz</span>
+          <span class="assistant"><i></i> CWC</span>
           <span class="independent">Independentes por padrão</span>
         </div>
         <div id="messages" class="messages" aria-live="polite">
@@ -53,6 +54,7 @@
           <div class="summon-row">
             <button type="button" class="chip" data-mention="@ChatGPT ">@ChatGPT</button>
             <button type="button" class="chip" data-mention="@Dótz ">@Dótz</button>
+            <button type="button" class="chip" data-mention="@CWC status">@CWC status</button>
             <button type="button" id="summon-other" class="chip emphasis">Chamar o outro</button>
           </div>
           <label for="message">Mensagem</label>
@@ -62,7 +64,7 @@
         </form>
       </section>
 
-      <section id="connections" class="view panel" hidden><h2>Central de conexões</h2><div id="connector-cards" class="cards"></div></section>
+      <section id="connections" class="view panel" hidden><h2>Central de conexões</h2><p>Diagnóstico operacional sob demanda; configurado não significa verificado.</p><div id="connector-cards" class="cards"></div><button id="sync-ops" class="secondary">Conferir resultados CWC</button><p id="ops-state" aria-live="polite"></p></section>
       <section id="memory" class="view panel" hidden><h2>Memória compartilhada</h2><p>Memórias têm origem, autor, escopo, permissão e versão. Correções não apagam silenciosamente a versão anterior.</p><div id="memory-list"></div></section>
       <section id="tasks" class="view panel" hidden><h2>Tarefas e resultados</h2><div id="task-list"></div></section>
       <section id="files" class="view panel" hidden><h2>Arquivos</h2><p>Arquivos permanecem vinculados à conversa, com autoria e checksum.</p></section>

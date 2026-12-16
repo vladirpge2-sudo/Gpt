@@ -31,3 +31,6 @@ Abra `http://localhost:3000`. Em homologação, o formulário aceita qualquer e-
 4. Publique a branch de homologação e valide Auth/RLS com duas contas reais.
 5. Configure ChatGPT Responses e, se elegível, um Workspace Agent Dótz com callback MCP.
 6. Só depois promova a mesma revisão; mantenha a versão anterior pronta para rollback.
+
+### Integração operacional com CWC
+O canal existente pode encaminhar diagnósticos para o Chat Work Codex e receber recibos, usando somente uma issue de um repositório privado expressamente autorizado. Consulte a seção de diagnóstico em docs/API.md. A configuração não comprova conexão; um recibo só é concluído quando correlacionado e validado. A conexão com os conectores oficiais ocorre na sessão CWC; o aplicativo não recebe tokens Supabase/Lovable de outros sistemas. Luna permanece uma rota de diagnóstico até que uma inferência autenticada seja comprovada. Nenhum ambiente de produção é alterado por essas rotas.

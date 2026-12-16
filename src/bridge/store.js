@@ -25,15 +25,18 @@ export class MemoryStore {
 }
 
 export class JsonFileStore extends MemoryStore {
-  constructor(path, seed = {}) { super(seed); this.path = path; }
+  constructor(path, seed = {}) { super(seed); this.path = path; this.flushTail = Promise.resolve(); }
   static async open(path) {
     try { return new JsonFileStore(path, JSON.parse(await readFile(path, 'utf8'))); }
     catch (error) { if (error.code !== 'ENOENT') throw error; return new JsonFileStore(path); }
   }
   async flush() {
-    await mkdir(dirname(this.path), { recursive: true });
-    const temp = `${this.path}.tmp`;
-    await writeFile(temp, JSON.stringify(this.export(), null, 2), { mode: 0o600 });
-    await rename(temp, this.path);
+    const snapshot=JSON.stringify(this.export(), null, 2);
+    const save=async()=>{ await mkdir(dirname(this.path), { recursive: true });
+      const temp = this.path+'.tmp';
+      await writeFile(temp,snapshot,{mode:0o600}); await rename(temp,this.path); };
+    const result=this.flushTail.then(save,save);
+    this.flushTail=result.catch(()=>{});
+    await result;
   }
 }

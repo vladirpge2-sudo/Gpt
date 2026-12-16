@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { extname, join, normalize } from 'node:path';
+import { isOps } from './bridge/connectors/operations.js';
 import { authenticate } from './auth.js';
 import { handleMcp } from './mcp.js';
 import { initialAcademicSources } from './academic/oai.js';
@@ -26,6 +27,8 @@ export function createBridgeServer({ core, academic, codeExecutor, publicDir = j
         if (request.method === 'GET' && url.pathname === '/api/context') return json(response, 200, await core.contextFor(input.threadId, user.id));
         if (request.method === 'POST' && url.pathname === '/api/memories') return json(response, 200, await core.saveMemory({ ...input, userId: user.id }));
         if (request.method === 'POST' && url.pathname === '/api/tasks') return json(response, 200, await core.createTask({ ...input, userId: user.id }));
+        if (request.method === 'GET' && url.pathname === '/api/operations/pending') return json(response,200,(await core.store.list('handoffs',row=>row.userId===user.id && row.threadId===input.threadId && row.state==='working' && isOps(row.targetAssistant))).map(({id,targetAssistant})=>({id,targetAssistant})));
+        if (request.method === 'POST' && url.pathname === '/api/operations/sync') return json(response, 200, await core.syncOperational({userId:user.id,handoffId:input.handoffId}));
         if (request.method === 'POST' && url.pathname === '/api/results') return json(response, 200, await core.reportResult({ ...input, userId: user.id }));
         if (request.method === 'GET' && url.pathname === '/api/audit') return json(response, 200, await core.store.list('audit_events', row => row.userId === user.id && (!input.threadId || row.threadId === input.threadId)));
         if (request.method === 'GET' && url.pathname === '/api/account/export') return json(response, 200, await core.exportAccount(user.id), { 'content-disposition': 'attachment; filename="chat-dotz-export.json"' });

@@ -1,6 +1,6 @@
 export const mcpTools = [
   ['list_capabilities', 'Lista capacidades expostas e sua disponibilidade', {}],
-  ['summon_assistant', 'Chama ChatGPT ou Dótz com contexto da thread', { threadId: 'string', originAssistant: 'string', target: 'string', message: 'string' }],
+  ['summon_assistant', 'Chama ChatGPT/Dótz ou solicita diagnóstico operacional via CWC', { threadId: 'string', originAssistant: 'string', target: 'string', message: 'string' }],
   ['send_message', 'Registra mensagem e detecta menções', { threadId: 'string', originAssistant: 'string', content: 'string' }],
   ['read_shared_context', 'Lê contexto autorizado da thread', { threadId: 'string' }],
   ['save_memory', 'Salva memória versionada e deduplicada', { content: 'string' }],
@@ -8,6 +8,7 @@ export const mcpTools = [
   ['update_task', 'Atualiza tarefa com nova versão', { taskId: 'string', patch: 'object' }],
   ['attach_file', 'Registra arquivo já salvo em storage autorizado', { threadId: 'string', name: 'string', storagePath: 'string' }],
   ['report_result', 'Devolve resultado assíncrono de um handoff', { handoffId: 'string', correlationId: 'string', content: 'string' }],
+  ['sync_operational_result', 'Confere recibo autenticado de diagnóstico CWC', { handoffId:'string' }],
   ['get_connector_status', 'Mostra saúde e modo dos conectores', {}],
   ['run_workflow', 'Executa fluxo aprovado', { workflowId: 'string', input: 'object' }],
   ['get_audit_history', 'Lê auditoria da conta/thread', { threadId: 'string' }]
@@ -26,6 +27,7 @@ export async function callMcpTool(core, name, args) {
     case 'update_task': return result(await core.updateTask(args));
     case 'attach_file': return result(await core.attachFile(args));
     case 'report_result': return result(await core.reportResult(args));
+    case 'sync_operational_result': return result(await core.syncOperational({userId:args.userId,handoffId:args.handoffId}));
     case 'get_connector_status': return result(await core.connectorStatus());
     case 'get_audit_history': return result(await core.store.list('audit_events', row => row.userId === args.userId && (!args.threadId || row.threadId === args.threadId)));
     case 'run_workflow': {
