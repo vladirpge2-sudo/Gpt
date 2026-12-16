@@ -1,17 +1,27 @@
 services:
   - type: web
-    name: dupla-ia
+    name: chat-dotz-homologacao
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm run verify
     startCommand: npm start
     healthCheckPath: /api/status
     envVars:
+      - key: NODE_ENV
+        value: production
       - key: OPENAI_API_KEY
         sync: false
-      - key: ANTHROPIC_API_KEY
-        sync: false
       - key: OPENAI_MODEL
-        value: gpt-5.5
-      - key: ANTHROPIC_MODEL
-        value: claude-sonnet-5
+        sync: false
+      - key: DOTZ_WORKSPACE_AGENT_TRIGGER_ID
+        sync: false
+      - key: DOTZ_WORKSPACE_AGENT_ACCESS_TOKEN
+        sync: false
+      - key: SUPABASE_URL
+        sync: false
+      - key: SUPABASE_ANON_KEY
+        sync: false
+      - key: SUPABASE_SERVICE_ROLE_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
