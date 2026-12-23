@@ -81,6 +81,8 @@ class Handler(BaseHTTPRequestHandler):
             return {"jsonrpc":"2.0","id":rid,"result":{"isError":status!=200,"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False)}]}}
         return {"jsonrpc":"2.0","id":rid,"error":{"code":-32601,"message":"method_not_found"}}
     def do_GET(self):
+        if self.path == "/mcp":
+            return self.send_json(405, {"error":"method_not_allowed","message":"Use POST for JSON-RPC MCP"})
         if self.path == "/healthz":
             return self.send_json(200, {"status":"ok","enabled":os.environ.get("CWC_BRAIN_ENABLED")=="1"})
         return self.send_json(404, {"error":"not_found"})
@@ -115,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
         body=json.dumps(data).encode()
         self.send_response(status)
         self.send_header("Content-Type","application/json")
+        if self.path == "/mcp":
+            self.send_header("MCP-Protocol-Version","2025-03-26")
         self.send_header("Content-Length",str(len(body)))
         self.end_headers()
         self.wfile.write(body)
