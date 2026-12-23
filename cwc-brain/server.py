@@ -150,7 +150,10 @@ def oauth_post(handler,path):
                 del PENDING[q["nonce"]]
                 code=secrets.token_urlsafe(32)
                 CODES[code]={"expires":time.time()+120,"client_id":pending["client_id"],"challenge":pending["challenge"]}
-            handler.send_response(303);handler.send_header("Location",pending["redirect"]+"?"+urlencode({"code":code,"state":pending["state"],"iss":ISSUER}));handler.send_header("Cache-Control","no-store");handler.send_header("Referrer-Policy","no-referrer");handler.send_header("Content-Length","0");handler.end_headers();return True
+            target=pending["redirect"]+"?"+urlencode({"code":code,"state":pending["state"],"iss":ISSUER})
+            # Explicit GET continuation avoids browsers blocking cross-origin redirects from a password form.
+            body=("<!doctype html><html lang='pt-BR'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>Token autorizado</title><h1>Token autorizado</h1><p>Conclua a conexão no ChatGPT.</p><a rel='noreferrer' href='"+html.escape(target,quote=True)+"'>Continuar para o ChatGPT</a></html>").encode()
+            handler.send_response(200);handler.send_header("Content-Type","text/html; charset=utf-8");handler.send_header("Cache-Control","no-store");handler.send_header("Content-Security-Policy","default-src 'none'; frame-ancestors 'none'; base-uri 'none'");handler.send_header("Referrer-Policy","no-referrer");handler.send_header("Content-Length",str(len(body)));handler.end_headers();handler.wfile.write(body);return True
         cid=q.get("client_id",""); supplied=q.get("client_secret","")
         auth=handler.headers.get("Authorization","")
         if auth.startswith("Basic "):
