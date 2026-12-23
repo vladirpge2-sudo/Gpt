@@ -13,7 +13,47 @@ def database():
         question TEXT NOT NULL, answer TEXT NOT NULL, model TEXT NOT NULL,
         usage TEXT NOT NULL, created_at INTEGER NOT NULL,
         PRIMARY KEY(project_id,conversation_id,request_id))""")
+    db.execute("""CREATE TABLE IF NOT EXISTS oauth_refresh
+        (token_hash TEXT PRIMARY KEY, client_id TEXT NOT NULL, expires REAL NOT NULL)""")
     return db
+
+# An owner-controlled, short-lived Render management grant; never accepted from MCP callers.
+PAID_LOCK=__import__("threading").RLock()
+PAID_USED=set()
+def context_request(payload):
+    for key in ("project_id","conversation_id","request_id","message"):
+        if not isinstance(payload.get(key),str) or not payload[key].strip():
+            raise ValueError("invalid_"+key)
+    if len(payload["message"])>12000 or any(len(payload[k])>256 for k in ("project_id","conversation_id","request_id")):
+        raise ValueError("request_too_long")
+    project,conv,req=(payload[k] for k in ("project_id","conversation_id","request_id"))
+    with database() as db:
+        history=db.execute("SELECT question,answer FROM turns WHERE project_id=? AND conversation_id=? ORDER BY created_at DESC LIMIT 8",(project,conv)).fetchall()
+    messages=[]
+    for q,a in reversed(history):messages.extend([{"role":"user","content":q},{"role":"assistant","content":a}])
+    messages.append({"role":"user","content":payload["message"]})
+    body={"model":MODEL,"store":False,"input":messages,"max_output_tokens":1200}
+    data=json.dumps(body,ensure_ascii=False,separators=(",",":")).encode()
+    grant={"project_id":project,"conversation_id":conv,"request_id":req,"context_sha256":hashlib.sha256(data).hexdigest(),"model":MODEL,"max_output_tokens":1200}
+    return data,grant
+def prepare_reasoning(payload):
+    try:
+        data,grant=context_request(payload)
+        # Conservative byte bound plus protocol overhead; no provider calls for estimates.
+        return {"grant_spec":grant,"input_token_upper_estimate":len(data)+256,"max_output_tokens":1200,"provider":"OpenAI Responses API","paid_call_requires_fresh_confirmation":True}
+    except ValueError as e:return {"error":str(e)}
+def claim_grant(spec):
+    try:
+        permit=json.loads(os.environ.get("CWC_PAID_GRANT","{}"))
+        now=time.time(); exp=permit.get("expires_at",0)
+        if not isinstance(exp,(int,float)) or not now<exp<=now+300:return False
+        if any(permit.get(k)!=v for k,v in spec.items()):return False
+        fingerprint=spec["context_sha256"]+":"+spec["request_id"]
+        with PAID_LOCK:
+            if fingerprint in PAID_USED:return False
+            PAID_USED.add(fingerprint)
+        return True
+    except (ValueError,TypeError,AttributeError):return False
 
 def respond(payload):
     if os.environ.get("CWC_BRAIN_ENABLED") != "1":
@@ -26,18 +66,15 @@ def respond(payload):
     if len(payload["message"])>12000:
         return 413, {"error":"message_too_long"}
     project, conv, req = (payload[k] for k in ("project_id","conversation_id","request_id"))
+    try:data,approved_spec=context_request(payload)
+    except ValueError as e:return 400,{"error":str(e)}
+    if not claim_grant(approved_spec):return 403,{"error":"owner_one_time_grant_required","message":"Specific approval and current one-time owner grant required before any OpenAI request."}
     fingerprint=hashlib.sha256(payload["message"].encode()).hexdigest()
     with database() as db:
         old=db.execute("SELECT request_hash,answer,model,usage FROM turns WHERE project_id=? AND conversation_id=? AND request_id=?", (project,conv,req)).fetchone()
         if old:
             if old[0]!=fingerprint: return 409, {"error":"request_conflict"}
             return 200, {"answer":old[1],"model_id":old[2],"usage":json.loads(old[3]),"replayed":True}
-        history=db.execute("SELECT question,answer FROM turns WHERE project_id=? AND conversation_id=? ORDER BY created_at DESC LIMIT 8",(project,conv)).fetchall()
-        messages=[]
-        for q,a in reversed(history):
-            messages.extend([{"role":"user","content":q},{"role":"assistant","content":a}])
-        messages.append({"role":"user","content":payload["message"]})
-        data=json.dumps({"model":MODEL,"store":False,"input":messages,"max_output_tokens":1200}).encode()
         request=urllib.request.Request("https://api.openai.com/v1/responses",data=data,
           headers={"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"],"Content-Type":"application/json"},method="POST")
         try:
@@ -102,11 +139,21 @@ def one_params(text):
     return {k:v[0] for k,v in parsed.items()}
 def client_secret(cid):
     return B64(hmac.new(secret_key(),("client-secret:"+cid).encode(),hashlib.sha256).digest())
+def new_refresh(db,cid):
+    token=secrets.token_urlsafe(48)
+    db.execute("DELETE FROM oauth_refresh WHERE expires<=?",(time.time(),))
+    db.execute("INSERT INTO oauth_refresh VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),cid,time.time()+30*86400))
+    return token
+def token_result(cid,refresh=None):
+    access=seal({"kind":"access","exp":time.time()+3600,"iss":ISSUER,"aud":RESOURCE,"scope":SCOPE,"nonce":secrets.token_urlsafe(16)})
+    result={"access_token":access,"token_type":"Bearer","expires_in":3600,"scope":SCOPE}
+    if refresh:result["refresh_token"]=refresh
+    return result
 def oauth_get(handler,path,query):
     if path in ("/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp"):
         handler.send_json(200,{"resource":RESOURCE,"authorization_servers":[ISSUER],"scopes_supported":[SCOPE],"bearer_methods_supported":["header"]}); return True
     if path=="/.well-known/oauth-authorization-server":
-        handler.send_json(200,{"issuer":ISSUER,"authorization_endpoint":ISSUER+"/authorize","token_endpoint":ISSUER+"/token","registration_endpoint":ISSUER+"/register","response_types_supported":["code"],"grant_types_supported":["authorization_code"],"token_endpoint_auth_methods_supported":["none","client_secret_post","client_secret_basic"],"code_challenge_methods_supported":["S256"],"authorization_response_iss_parameter_supported":True,"scopes_supported":[SCOPE]}); return True
+        handler.send_json(200,{"issuer":ISSUER,"authorization_endpoint":ISSUER+"/authorize","token_endpoint":ISSUER+"/token","registration_endpoint":ISSUER+"/register","response_types_supported":["code"],"grant_types_supported":["authorization_code","refresh_token"],"token_endpoint_auth_methods_supported":["none","client_secret_post","client_secret_basic"],"code_challenge_methods_supported":["S256"],"authorization_response_iss_parameter_supported":True,"scopes_supported":[SCOPE]}); return True
     if path!="/authorize": return False
     try:
         q=one_params(query); cid=q.get("client_id",""); client=oauth_client(cid)
@@ -134,7 +181,7 @@ def oauth_post(handler,path):
                 handler.send_json(400,{"error":"invalid_client_metadata"});return True
             method=d.get("token_endpoint_auth_method","none"); redirect=d["redirect_uris"][0]
             cid=seal({"kind":"client","exp":time.time()+365*86400,"nonce":secrets.token_urlsafe(16),"method":method,"redirect":redirect})
-            result={"client_id":cid,"redirect_uris":[redirect],"token_endpoint_auth_method":method,"grant_types":["authorization_code"],"response_types":["code"],"client_id_issued_at":int(time.time())}
+            result={"client_id":cid,"redirect_uris":[redirect],"token_endpoint_auth_method":method,"grant_types":["authorization_code","refresh_token"],"response_types":["code"],"client_id_issued_at":int(time.time())}
             if method!="none":result.update(client_secret=client_secret(cid),client_secret_expires_at=0)
             handler.send_json(201,result); return True
         q=one_params(raw.decode())
@@ -163,6 +210,19 @@ def oauth_post(handler,path):
         client=oauth_client(cid)
         if not client or (client["method"]!="none" and not compare_digest(supplied,client_secret(cid))) or (client["method"]=="client_secret_basic" and not auth.startswith("Basic ")) or (client["method"]=="client_secret_post" and auth.startswith("Basic ")):
             handler.send_json(401,{"error":"invalid_client"});return True
+        if q.get("grant_type")=="refresh_token":
+            refresh=q.get("refresh_token","")
+            if not refresh or q.get("resource",RESOURCE)!=RESOURCE or q.get("scope",SCOPE)!=SCOPE:
+                handler.send_json(400,{"error":"invalid_grant"});return True
+            with database() as db:
+                db.execute("BEGIN IMMEDIATE")
+                digest=hashlib.sha256(refresh.encode()).hexdigest()
+                old=db.execute("SELECT client_id,expires FROM oauth_refresh WHERE token_hash=?",(digest,)).fetchone()
+                if not old or old[0]!=cid or old[1]<=time.time():
+                    handler.send_json(400,{"error":"invalid_grant"});return True
+                db.execute("DELETE FROM oauth_refresh WHERE token_hash=?",(digest,))
+                updated=new_refresh(db,cid)
+            handler.send_json(200,token_result(cid,updated));return True
         verifier=q.get("code_verifier","")
         if not (q.get("grant_type")=="authorization_code" and q.get("redirect_uri")==client.get("redirect",REDIRECT) and q.get("resource",RESOURCE)==RESOURCE and re.fullmatch(r"[A-Za-z0-9_.~-]{43,128}",verifier)):
             handler.send_json(400,{"error":"invalid_request"});return True
@@ -171,8 +231,8 @@ def oauth_post(handler,path):
             if not code or code["client_id"]!=cid or not compare_digest(code["challenge"],B64(hashlib.sha256(verifier.encode()).digest())):
                 handler.send_json(400,{"error":"invalid_grant"});return True
             del CODES[q["code"]]
-        access=seal({"kind":"access","exp":time.time()+3600,"iss":ISSUER,"aud":RESOURCE,"scope":SCOPE,"nonce":secrets.token_urlsafe(16)})
-        handler.send_json(200,{"access_token":access,"token_type":"Bearer","expires_in":3600,"scope":SCOPE});return True
+        with database() as db: refresh=new_refresh(db,cid)
+        handler.send_json(200,token_result(cid,refresh));return True
     except (ValueError,TypeError,AttributeError,UnicodeError,KeyError):
         handler.send_json(400,{"error":"invalid_request"});return True
 
@@ -189,9 +249,12 @@ class Handler(BaseHTTPRequestHandler):
             schema={"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")}}
             schema["properties"]["cost_authorized"]={"type":"boolean"}
             schema["required"]=["project_id","conversation_id","request_id","message","cost_authorized"]
-            return {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"connection_status","description":"Free read-only connectivity check; never calls OpenAI.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"think_deeply","description":"Paid OpenAI call; server disabled unless separately enabled after explicit authorization.","inputSchema":schema,"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}}]}}
+            return {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"connection_status","description":"Free read-only connectivity check; never calls OpenAI.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"prepare_reasoning","description":"Free preparation: calculates context hash and conservative token bound; never calls OpenAI. Use before requesting specific paid authorization.","inputSchema":{"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")},"required":["project_id","conversation_id","request_id","message"],"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"think_deeply","description":"Paid OpenAI Responses API call. First use prepare_reasoning, show estimated maximum cost, obtain explicit specific approval, then arm exactly one matching CWC_PAID_GRANT via authorized Render management connector. A boolean is not consent. Never retry paid execution automatically.","inputSchema":schema,"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="connection_status":
-            return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False})}]}}
+            return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False,"model_id":MODEL,"one_time_owner_grant_required":True,"grant_present":bool(os.environ.get("CWC_PAID_GRANT")),"oauth_refresh_supported":True})}]}}
+        if method=="tools/call" and (p.get("params") or {}).get("name")=="prepare_reasoning":
+            result=prepare_reasoning((p.get("params") or {}).get("arguments") or {})
+            return {"jsonrpc":"2.0","id":rid,"result":{"isError":"error" in result,"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False)}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="think_deeply":
             args=(p.get("params") or {}).get("arguments") or {}
             if os.environ.get("CWC_PAID_CALLS_ENABLED") != "1":
@@ -263,4 +326,5 @@ class Handler(BaseHTTPRequestHandler):
 
 if __name__=="__main__":
     ThreadingHTTPServer(("0.0.0.0",int(os.environ.get("PORT","8080"))),Handler).serve_forever()
+
 
