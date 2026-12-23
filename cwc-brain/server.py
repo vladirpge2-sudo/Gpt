@@ -72,6 +72,8 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload,dict): raise ValueError()
         except (ValueError,TypeError):
             return self.send_json(400,{"error":"invalid_json"})
+        if payload.get("cost_authorized") is not True:
+            return self.send_json(403, {"error":"specific_paid_call_authorization_required"})
         status, result=respond(payload)
         self.send_json(status,result)
     def send_json(self,status,data):
