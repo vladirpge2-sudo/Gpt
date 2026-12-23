@@ -3,7 +3,7 @@ import json, os, sqlite3, time, urllib.request, urllib.error, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from hmac import compare_digest
 
-MODEL = "gpt-6-luna"
+MODEL = os.environ.get("CWC_MODEL", "gpt-4.1-mini")
 def database():
     db = sqlite3.connect(os.environ.get("CWC_BRAIN_DB", "brain.sqlite3"), timeout=15)
     db.execute("PRAGMA journal_mode=WAL")
@@ -18,8 +18,6 @@ def database():
 def respond(payload):
     if os.environ.get("CWC_BRAIN_ENABLED") != "1":
         return 503, {"error":"brain_disabled"}
-    if os.environ.get("CWC_MODEL", MODEL) != MODEL:
-        return 503, {"error":"model_mismatch","required":MODEL}
     if not os.environ.get("OPENAI_API_KEY"):
         return 503, {"error":"model_unavailable"}
     for key in ("project_id","conversation_id","request_id","message"):
@@ -56,6 +54,10 @@ def respond(payload):
         return 200, {"answer":answer,"model_id":MODEL,"usage":usage,"replayed":False}
 
 class Handler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/healthz":
+            return self.send_json(200, {"status":"ok","enabled":os.environ.get("CWC_BRAIN_ENABLED")=="1"})
+        return self.send_json(404, {"error":"not_found"})
     def do_POST(self):
         if self.path!="/v1/brain/turn":
             return self.send_json(404,{"error":"not_found"})
