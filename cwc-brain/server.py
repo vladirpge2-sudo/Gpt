@@ -54,12 +54,33 @@ def respond(payload):
         return 200, {"answer":answer,"model_id":MODEL,"usage":usage,"replayed":False}
 
 class Handler(BaseHTTPRequestHandler):
+    def mcp(self, p):
+        method=p.get("method")
+        rid=p.get("id")
+        if method=="initialize":
+            return {"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{}},"serverInfo":{"name":"cwc-brain","version":"0.2"}}}
+        if method=="ping":
+            return {"jsonrpc":"2.0","id":rid,"result":{}}
+        if method=="tools/list":
+            schema={"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")}}
+            schema["properties"]["cost_authorized"]={"type":"boolean"}
+            schema["required"]=["project_id","conversation_id","request_id","message","cost_authorized"]
+            return {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"think_deeply","description":"Paid OpenAI call. ONLY after specific explicit user authorization. Never automatically.","inputSchema":schema}]}}
+        if method=="tools/call" and (p.get("params") or {}).get("name")=="think_deeply":
+            args=(p.get("params") or {}).get("arguments") or {}
+            if args.get("cost_authorized") is not True:
+                result={"error":"specific_paid_call_authorization_required"}
+                status=403
+            else:
+                status,result=respond(args)
+            return {"jsonrpc":"2.0","id":rid,"result":{"isError":status!=200,"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False)}]}}
+        return {"jsonrpc":"2.0","id":rid,"error":{"code":-32601,"message":"method_not_found"}}
     def do_GET(self):
         if self.path == "/healthz":
             return self.send_json(200, {"status":"ok","enabled":os.environ.get("CWC_BRAIN_ENABLED")=="1"})
         return self.send_json(404, {"error":"not_found"})
     def do_POST(self):
-        if self.path!="/v1/brain/turn":
+        if self.path not in ("/v1/brain/turn","/mcp"):
             return self.send_json(404,{"error":"not_found"})
         token=os.environ.get("CWC_BRAIN_TOKEN","")
         auth=self.headers.get("Authorization","")
@@ -72,6 +93,13 @@ class Handler(BaseHTTPRequestHandler):
             if not isinstance(payload,dict): raise ValueError()
         except (ValueError,TypeError):
             return self.send_json(400,{"error":"invalid_json"})
+        if self.path=="/mcp":
+            if payload.get("method")=="notifications/initialized":
+                self.send_response(202)
+                self.send_header("Content-Length","0")
+                self.end_headers()
+                return
+            return self.send_json(200,self.mcp(payload))
         if payload.get("cost_authorized") is not True:
             return self.send_json(403, {"error":"specific_paid_call_authorization_required"})
         status, result=respond(payload)
