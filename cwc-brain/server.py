@@ -65,10 +65,15 @@ class Handler(BaseHTTPRequestHandler):
             schema={"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")}}
             schema["properties"]["cost_authorized"]={"type":"boolean"}
             schema["required"]=["project_id","conversation_id","request_id","message","cost_authorized"]
-            return {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"think_deeply","description":"Paid OpenAI call. ONLY after specific explicit user authorization. Never automatically.","inputSchema":schema}]}}
+            return {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"connection_status","description":"Free read-only connectivity check; never calls OpenAI.","inputSchema":{"type":"object","properties":{}}},{"name":"think_deeply","description":"Paid OpenAI call; server disabled unless separately enabled after explicit authorization.","inputSchema":schema}]}}
+        if method=="tools/call" and (p.get("params") or {}).get("name")=="connection_status":
+            return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False})}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="think_deeply":
             args=(p.get("params") or {}).get("arguments") or {}
-            if args.get("cost_authorized") is not True:
+            if os.environ.get("CWC_PAID_CALLS_ENABLED") != "1":
+                result={"error":"paid_calls_disabled_on_server"}
+                status=403
+            elif args.get("cost_authorized") is not True:
                 result={"error":"specific_paid_call_authorization_required"}
                 status=403
             else:
@@ -100,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 return
             return self.send_json(200,self.mcp(payload))
+        if os.environ.get("CWC_PAID_CALLS_ENABLED") != "1":
+            return self.send_json(403, {"error":"paid_calls_disabled_on_server"})
         if payload.get("cost_authorized") is not True:
             return self.send_json(403, {"error":"specific_paid_call_authorization_required"})
         status, result=respond(payload)
