@@ -86,6 +86,8 @@ def oauth_token_ok(header):
     token=header[7:] if header.startswith("Bearer ") else ""
     d=unseal(token,"access")
     return bool(d and d.get("aud")==RESOURCE and d.get("iss")==ISSUER and d.get("scope")==SCOPE)
+def valid_redirect(uri):
+    return uri==REDIRECT or bool(re.fullmatch(r"https://chatgpt\.com/connector/oauth/[A-Za-z0-9_-]{8,128}",uri or ""))
 def oauth_client(cid):
     return unseal(cid,"client")
 def clean_expired():
@@ -108,13 +110,13 @@ def oauth_get(handler,path,query):
     if path!="/authorize": return False
     try:
         q=one_params(query); cid=q.get("client_id",""); client=oauth_client(cid)
-        if not (client and q.get("redirect_uri")==REDIRECT and q.get("response_type")=="code" and q.get("resource",RESOURCE)==RESOURCE and q.get("scope",SCOPE)==SCOPE and q.get("code_challenge_method")=="S256" and re.fullmatch(r"[A-Za-z0-9_-]{43}",q.get("code_challenge","")) and q.get("state") and len(q["state"])<=512):
+        if not (client and q.get("redirect_uri")==client.get("redirect",REDIRECT) and q.get("response_type")=="code" and q.get("resource",RESOURCE)==RESOURCE and q.get("scope",SCOPE)==SCOPE and q.get("code_challenge_method")=="S256" and re.fullmatch(r"[A-Za-z0-9_-]{43}",q.get("code_challenge","")) and q.get("state") and len(q["state"])<=512):
             handler.send_json(400,{"error":"invalid_request"}); return True
         nonce=secrets.token_urlsafe(32)
         with LOCK:
             clean_expired()
             if len(PENDING)>=128: handler.send_json(429,{"error":"temporarily_unavailable"}); return True
-            PENDING[nonce]={"expires":time.time()+600,"client_id":cid,"challenge":q["code_challenge"],"state":q["state"]}
+            PENDING[nonce]={"expires":time.time()+600,"client_id":cid,"challenge":q["code_challenge"],"state":q["state"],"redirect":q["redirect_uri"]}
         body=("<!doctype html><html lang='pt-BR'><meta charset='utf-8'><meta name='viewport' content='width=device-width, initial-scale=1'><title>Conectar CWC</title><h1>Conectar CWC ao ChatGPT</h1><p>Insira o token privado do CWC, não a chave OpenAI. A conexão não autoriza gastos.</p><form method='post' action='/authorize'><input type='hidden' name='nonce' value='"+html.escape(nonce,quote=True)+"'><label>Token CWC <input type='password' name='token' required autocomplete='current-password' maxlength='512'></label><button type='submit'>Autorizar conexão</button></form></html>").encode()
         handler.send_response(200);handler.send_header("Content-Type","text/html; charset=utf-8");handler.send_header("Cache-Control","no-store");handler.send_header("Content-Security-Policy","default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'");handler.send_header("Referrer-Policy","no-referrer");handler.send_header("Content-Length",str(len(body)));handler.end_headers();handler.wfile.write(body)
     except (ValueError,TypeError): handler.send_json(400,{"error":"invalid_request"})
@@ -128,11 +130,11 @@ def oauth_post(handler,path):
         if not secret_key(): handler.send_json(503,{"error":"temporarily_unavailable"});return True
         if path=="/register":
             d=json.loads(raw)
-            if not isinstance(d,dict) or d.get("redirect_uris")!=[REDIRECT] or d.get("token_endpoint_auth_method","none") not in ("none","client_secret_post","client_secret_basic") or d.get("grant_types",["authorization_code"])!=["authorization_code"] or d.get("response_types",["code"])!=["code"]:
+            if not isinstance(d,dict) or not isinstance(d.get("redirect_uris"),list) or len(d["redirect_uris"])!=1 or not valid_redirect(d["redirect_uris"][0]) or d.get("token_endpoint_auth_method","none") not in ("none","client_secret_post","client_secret_basic") or "authorization_code" not in d.get("grant_types",["authorization_code"]) or d.get("response_types",["code"])!=["code"]:
                 handler.send_json(400,{"error":"invalid_client_metadata"});return True
-            method=d.get("token_endpoint_auth_method","none")
-            cid=seal({"kind":"client","exp":time.time()+365*86400,"nonce":secrets.token_urlsafe(16),"method":method})
-            result={"client_id":cid,"redirect_uris":[REDIRECT],"token_endpoint_auth_method":method,"grant_types":["authorization_code"],"response_types":["code"],"client_id_issued_at":int(time.time())}
+            method=d.get("token_endpoint_auth_method","none"); redirect=d["redirect_uris"][0]
+            cid=seal({"kind":"client","exp":time.time()+365*86400,"nonce":secrets.token_urlsafe(16),"method":method,"redirect":redirect})
+            result={"client_id":cid,"redirect_uris":[redirect],"token_endpoint_auth_method":method,"grant_types":["authorization_code"],"response_types":["code"],"client_id_issued_at":int(time.time())}
             if method!="none":result.update(client_secret=client_secret(cid),client_secret_expires_at=0)
             handler.send_json(201,result); return True
         q=one_params(raw.decode())
@@ -148,7 +150,7 @@ def oauth_post(handler,path):
                 del PENDING[q["nonce"]]
                 code=secrets.token_urlsafe(32)
                 CODES[code]={"expires":time.time()+120,"client_id":pending["client_id"],"challenge":pending["challenge"]}
-            handler.send_response(303);handler.send_header("Location",REDIRECT+"?"+urlencode({"code":code,"state":pending["state"],"iss":ISSUER}));handler.send_header("Cache-Control","no-store");handler.send_header("Referrer-Policy","no-referrer");handler.send_header("Content-Length","0");handler.end_headers();return True
+            handler.send_response(303);handler.send_header("Location",pending["redirect"]+"?"+urlencode({"code":code,"state":pending["state"],"iss":ISSUER}));handler.send_header("Cache-Control","no-store");handler.send_header("Referrer-Policy","no-referrer");handler.send_header("Content-Length","0");handler.end_headers();return True
         cid=q.get("client_id",""); supplied=q.get("client_secret","")
         auth=handler.headers.get("Authorization","")
         if auth.startswith("Basic "):
@@ -159,7 +161,7 @@ def oauth_post(handler,path):
         if not client or (client["method"]!="none" and not compare_digest(supplied,client_secret(cid))) or (client["method"]=="client_secret_basic" and not auth.startswith("Basic ")) or (client["method"]=="client_secret_post" and auth.startswith("Basic ")):
             handler.send_json(401,{"error":"invalid_client"});return True
         verifier=q.get("code_verifier","")
-        if not (q.get("grant_type")=="authorization_code" and q.get("redirect_uri")==REDIRECT and q.get("resource",RESOURCE)==RESOURCE and re.fullmatch(r"[A-Za-z0-9_.~-]{43,128}",verifier)):
+        if not (q.get("grant_type")=="authorization_code" and q.get("redirect_uri")==client.get("redirect",REDIRECT) and q.get("resource",RESOURCE)==RESOURCE and re.fullmatch(r"[A-Za-z0-9_.~-]{43,128}",verifier)):
             handler.send_json(400,{"error":"invalid_request"});return True
         with LOCK:
             clean_expired(); code=CODES.get(q.get("code",""))
@@ -251,7 +253,10 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
     def log_message(self,format,*args):
-        pass
+        if len(args)>=2:
+            route=urlsplit(self.path).path
+            if route in ("/mcp","/register","/authorize","/token","/.well-known/oauth-authorization-server","/.well-known/oauth-protected-resource","/.well-known/oauth-protected-resource/mcp"):
+                print("MCP HTTP",self.command,route,"status",args[1],flush=True)
 
 if __name__=="__main__":
     ThreadingHTTPServer(("0.0.0.0",int(os.environ.get("PORT","8080"))),Handler).serve_forever()
