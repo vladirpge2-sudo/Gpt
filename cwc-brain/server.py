@@ -2,8 +2,10 @@
 import json, os, sqlite3, time, urllib.request, urllib.error, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from hmac import compare_digest
+from refresh_store import issue_refresh, rotate_refresh, RefreshUnavailable, storage_status
 
 MODEL = os.environ.get("CWC_MODEL", "gpt-4.1-mini")
+OAUTH_STARTUP_STATUS = {"oauth_refresh_storage":"unchecked","oauth_refresh_ready":False}
 def database():
     db = sqlite3.connect(os.environ.get("CWC_BRAIN_DB", "brain.sqlite3"), timeout=15)
     db.execute("PRAGMA journal_mode=WAL")
@@ -139,11 +141,6 @@ def one_params(text):
     return {k:v[0] for k,v in parsed.items()}
 def client_secret(cid):
     return B64(hmac.new(secret_key(),("client-secret:"+cid).encode(),hashlib.sha256).digest())
-def new_refresh(db,cid):
-    token=secrets.token_urlsafe(48)
-    db.execute("DELETE FROM oauth_refresh WHERE expires<=?",(time.time(),))
-    db.execute("INSERT INTO oauth_refresh VALUES(?,?,?)",(hashlib.sha256(token.encode()).hexdigest(),cid,time.time()+30*86400))
-    return token
 def token_result(cid,refresh=None):
     access=seal({"kind":"access","exp":time.time()+3600,"iss":ISSUER,"aud":RESOURCE,"scope":SCOPE,"nonce":secrets.token_urlsafe(16)})
     result={"access_token":access,"token_type":"Bearer","expires_in":3600,"scope":SCOPE}
@@ -214,14 +211,9 @@ def oauth_post(handler,path):
             refresh=q.get("refresh_token","")
             if not refresh or q.get("resource",RESOURCE)!=RESOURCE or q.get("scope",SCOPE)!=SCOPE:
                 handler.send_json(400,{"error":"invalid_grant"});return True
-            with database() as db:
-                db.execute("BEGIN IMMEDIATE")
-                digest=hashlib.sha256(refresh.encode()).hexdigest()
-                old=db.execute("SELECT client_id,expires FROM oauth_refresh WHERE token_hash=?",(digest,)).fetchone()
-                if not old or old[0]!=cid or old[1]<=time.time():
-                    handler.send_json(400,{"error":"invalid_grant"});return True
-                db.execute("DELETE FROM oauth_refresh WHERE token_hash=?",(digest,))
-                updated=new_refresh(db,cid)
+            updated=rotate_refresh(refresh,cid)
+            if not updated:
+                handler.send_json(400,{"error":"invalid_grant"});return True
             handler.send_json(200,token_result(cid,updated));return True
         verifier=q.get("code_verifier","")
         if not (q.get("grant_type")=="authorization_code" and q.get("redirect_uri")==client.get("redirect",REDIRECT) and q.get("resource",RESOURCE)==RESOURCE and re.fullmatch(r"[A-Za-z0-9_.~-]{43,128}",verifier)):
@@ -230,9 +222,11 @@ def oauth_post(handler,path):
             clean_expired(); code=CODES.get(q.get("code",""))
             if not code or code["client_id"]!=cid or not compare_digest(code["challenge"],B64(hashlib.sha256(verifier.encode()).digest())):
                 handler.send_json(400,{"error":"invalid_grant"});return True
+            refresh=issue_refresh(cid)
             del CODES[q["code"]]
-        with database() as db: refresh=new_refresh(db,cid)
         handler.send_json(200,token_result(cid,refresh));return True
+    except RefreshUnavailable:
+        handler.send_json(503,{"error":"temporarily_unavailable"});return True
     except (ValueError,TypeError,AttributeError,UnicodeError,KeyError):
         handler.send_json(400,{"error":"invalid_request"});return True
 
@@ -251,7 +245,7 @@ class Handler(BaseHTTPRequestHandler):
             schema["required"]=["project_id","conversation_id","request_id","message","cost_authorized"]
             return {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"connection_status","description":"Free read-only connectivity check; never calls OpenAI.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"prepare_reasoning","description":"Free preparation: calculates context hash and conservative token bound; never calls OpenAI. Use before requesting specific paid authorization.","inputSchema":{"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")},"required":["project_id","conversation_id","request_id","message"],"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"think_deeply","description":"Paid OpenAI Responses API call. First use prepare_reasoning, show estimated maximum cost, obtain explicit specific approval, then arm exactly one matching CWC_PAID_GRANT via authorized Render management connector. A boolean is not consent. Never retry paid execution automatically.","inputSchema":schema,"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="connection_status":
-            return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False,"model_id":MODEL,"one_time_owner_grant_required":True,"grant_present":bool(os.environ.get("CWC_PAID_GRANT")),"oauth_refresh_supported":True})}]}}
+            return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False,"model_id":MODEL,"one_time_owner_grant_required":True,"grant_present":bool(os.environ.get("CWC_PAID_GRANT")),"oauth_refresh_supported":True,**storage_status()})}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="prepare_reasoning":
             result=prepare_reasoning((p.get("params") or {}).get("arguments") or {})
             return {"jsonrpc":"2.0","id":rid,"result":{"isError":"error" in result,"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False)}]}}
@@ -275,7 +269,7 @@ class Handler(BaseHTTPRequestHandler):
             if not (secret and compare_digest(auth.encode(),("Bearer "+secret).encode())) and not oauth_token_ok(auth): return self.send_json(401,{"error":"unauthorized"})
             return self.send_json(405, {"error":"method_not_allowed","message":"Use POST for JSON-RPC MCP"})
         if self.path == "/healthz":
-            return self.send_json(200, {"status":"ok","enabled":os.environ.get("CWC_BRAIN_ENABLED")=="1"})
+            return self.send_json(200, {"status":"ok","enabled":os.environ.get("CWC_BRAIN_ENABLED")=="1",**OAUTH_STARTUP_STATUS})
         return self.send_json(404, {"error":"not_found"})
     def do_POST(self):
         if oauth_post(self,urlsplit(self.path).path): return
@@ -325,6 +319,9 @@ class Handler(BaseHTTPRequestHandler):
                 print("MCP HTTP",self.command,route,"status",args[1],flush=True)
 
 if __name__=="__main__":
+    OAUTH_STARTUP_STATUS=storage_status()
+    print("OAuth refresh storage ready:", OAUTH_STARTUP_STATUS["oauth_refresh_ready"], OAUTH_STARTUP_STATUS["oauth_refresh_storage"], flush=True)
     ThreadingHTTPServer(("0.0.0.0",int(os.environ.get("PORT","8080"))),Handler).serve_forever()
+
 
 
