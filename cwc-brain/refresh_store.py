@@ -19,7 +19,7 @@ class RefreshUnavailable(RuntimeError):
 
 def _safe_reason(exc):
     msg=str(exc).lower()
-    for needles, code in [(("password authentication failed","authentication failed","invalid password"),"authentication"), (("certificate","sslrootcert","sslmode"),"tls"), (("timeout","timed out"),"timeout"), (("could not translate host","name or service not known","dns"),"dns"), (("connection refused","network is unreachable"),"network"), (("invalid connection option","invalid dsn","invalid uri"),"dsn_format"), (("permission denied",),"permission")]:
+    for needles, code in [(("password authentication failed","authentication failed","invalid password"),"authentication"), (("certificate verify failed","certificate verification failed","unable to get local issuer"),"tls_ca_chain"), (("root certificate file","sslrootcert"),"tls_ca_file"), (("does not match host name","does not match hostname"),"tls_hostname"), (("certificate","sslmode","ssl error"),"tls"), (("timeout","timed out"),"timeout"), (("could not translate host","name or service not known","dns"),"dns"), (("connection refused","network is unreachable"),"network"), (("invalid connection option","invalid dsn","invalid uri"),"dsn_format"), (("permission denied",),"permission")]:
         if any(n in msg for n in needles): return code
     if isinstance(exc, ImportError): return "driver_missing"
     state=getattr(exc,"sqlstate",None)
@@ -43,8 +43,15 @@ def _transaction():
     try:
         if backend == "postgres":
             import psycopg
+            import ssl
+            # libpq binaries do not always resolve sslrootcert=system the same
+            # way as the host. Use the actual OS CA bundle and verify the host.
+            ca = ssl.get_default_verify_paths().cafile
+            if not ca or not os.path.isfile(ca):
+                import certifi
+                ca = certifi.where()
             with psycopg.connect(source, connect_timeout=12, sslmode="verify-full",
-                                 sslrootcert="system") as db:
+                                 sslrootcert=ca) as db:
                 db.execute("""CREATE TABLE IF NOT EXISTS public.cwc_oauth_refresh
                     (token_hash text PRIMARY KEY, client_id text NOT NULL,
                     expires double precision NOT NULL)""")
