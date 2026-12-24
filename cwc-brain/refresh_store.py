@@ -13,14 +13,25 @@ from contextlib import contextmanager
 TTL = 30 * 86400
 
 class RefreshUnavailable(RuntimeError):
-    pass
+    def __init__(self, detail="unavailable"):
+        super().__init__("oauth_storage_unavailable")
+        self.detail=detail
+
+def _safe_reason(exc):
+    msg=str(exc).lower()
+    for needles, code in [(("password authentication failed","authentication failed","invalid password"),"authentication"), (("certificate","sslrootcert","sslmode"),"tls"), (("timeout","timed out"),"timeout"), (("could not translate host","name or service not known","dns"),"dns"), (("connection refused","network is unreachable"),"network"), (("invalid connection option","invalid dsn","invalid uri"),"dsn_format"), (("permission denied",),"permission")]:
+        if any(n in msg for n in needles): return code
+    if isinstance(exc, ImportError): return "driver_missing"
+    state=getattr(exc,"sqlstate",None)
+    if isinstance(state,str) and len(state)==5 and state.isalnum(): return "sqlstate_"+state
+    return "database_error"
 
 def _backend():
     dsn = os.environ.get("CWC_OAUTH_DATABASE_URL", "")
     if dsn:
         return "postgres", dsn
     if os.environ.get("CWC_OAUTH_DURABLE") == "1":
-        raise RefreshUnavailable("oauth_storage_unavailable")
+        raise RefreshUnavailable("missing_dsn")
     return "sqlite", os.environ.get("CWC_BRAIN_DB", "brain.sqlite3")
 
 def _digest(token):
@@ -48,9 +59,9 @@ def _transaction():
                     yield db, "oauth_refresh", "?"
             finally:
                 db.close()
-    except Exception:
-        # Never copy driver errors/DSNs into logs or API responses.
-        raise RefreshUnavailable("oauth_storage_unavailable") from None
+    except Exception as exc:
+        # Only an allowlisted diagnostic category, never the exception or DSN.
+        raise RefreshUnavailable(_safe_reason(exc)) from None
 
 def issue_refresh(client_id):
     token = secrets.token_urlsafe(48)
@@ -84,5 +95,5 @@ def storage_status():
         with _transaction() as (db, table, _):
             db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
         return {"oauth_refresh_storage": backend, "oauth_refresh_ready": True}
-    except RefreshUnavailable:
-        return {"oauth_refresh_storage": "unavailable", "oauth_refresh_ready": False}
+    except RefreshUnavailable as exc:
+        return {"oauth_refresh_storage": "unavailable", "oauth_refresh_ready": False, "oauth_refresh_error": exc.detail}
