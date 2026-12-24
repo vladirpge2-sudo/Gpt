@@ -35,6 +35,10 @@ def context_request(payload):
     for q,a in reversed(history):messages.extend([{"role":"user","content":q},{"role":"assistant","content":a}])
     messages.append({"role":"user","content":payload["message"]})
     body={"model":MODEL,"store":False,"input":messages,"max_output_tokens":1200}
+    # Reserve more of the fixed approved token budget for visible output.
+    # Luna supports low reasoning effort; do not change other models.
+    if MODEL == "gpt-6-luna":
+        body["reasoning"]={"effort":"low"}
     data=json.dumps(body,ensure_ascii=False,separators=(",",":")).encode()
     grant={"project_id":project,"conversation_id":conv,"request_id":req,"context_sha256":hashlib.sha256(data).hexdigest(),"model":MODEL,"max_output_tokens":1200}
     return data,grant
@@ -86,9 +90,17 @@ def respond(payload):
             return 502, {"error":"openai_http_error","status":e.code}
         except Exception:
             return 503, {"error":"openai_unavailable"}
-        answer="\n".join(part.get("text","") for item in response.get("output",[]) if item.get("type")=="message" for part in item.get("content",[]) if part.get("type")=="output_text")
-        if not answer.strip(): return 502, {"error":"empty_model_response"}
         usage=response.get("usage",{})
+        # Responses can include a fragment even when the reasoning budget is
+        # exhausted. Do not report or cache that fragment as a completed turn.
+        if response.get("status") != "completed":
+            details=response.get("incomplete_details") or {}
+            reason=details.get("reason") if isinstance(details,dict) else None
+            reason=reason if reason in ("max_output_tokens","content_filter") else "not_completed"
+            return 502, {"error":"incomplete_model_response","reason":reason,
+                         "model_id":MODEL,"usage":usage,"replayed":False,"retry_automatically":False}
+        answer="\n".join(part.get("text","") for item in response.get("output",[]) if item.get("type")=="message" for part in item.get("content",[]) if part.get("type")=="output_text")
+        if not answer.strip(): return 502, {"error":"empty_model_response","model_id":MODEL,"usage":usage,"replayed":False,"retry_automatically":False}
         db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?)",(project,conv,req,fingerprint,payload["message"],answer,MODEL,json.dumps(usage),int(time.time())))
         return 200, {"answer":answer,"model_id":MODEL,"usage":usage,"replayed":False}
 
