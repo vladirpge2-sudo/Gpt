@@ -16,7 +16,10 @@ class VladirPersonalityTests(unittest.TestCase):
     def test_responses_request_includes_instructions(self):
         tree = ast.parse((ROOT / "server.py").read_text())
         f = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "context_request")
-        self.assertTrue(any(isinstance(node, ast.Dict) and any(isinstance(k, ast.Constant) and k.value == "instructions" for k in node.keys) for node in ast.walk(f)))
+        instruction_values = [v for node in ast.walk(f) if isinstance(node, ast.Dict) for k, v in zip(node.keys, node.values) if isinstance(k, ast.Constant) and k.value == "instructions"]
+        self.assertEqual(len(instruction_values), 1)
+        self.assertIsInstance(instruction_values[0], ast.Name)
+        self.assertEqual(instruction_values[0].id, "VLADIR_INSTRUCTIONS")
 
 if __name__ == "__main__":
     unittest.main()
