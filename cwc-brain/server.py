@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from hmac import compare_digest
 from refresh_store import issue_refresh, rotate_refresh, RefreshUnavailable, storage_status
 import budget_wallet
+from personality import VLADIR_INSTRUCTIONS
 
 MODEL = os.environ.get("CWC_MODEL", "gpt-4.1-mini")
 OAUTH_STARTUP_STATUS = {"oauth_refresh_storage":"unchecked","oauth_refresh_ready":False}
@@ -35,7 +36,7 @@ def context_request(payload):
     messages=[]
     for q,a in reversed(history):messages.extend([{"role":"user","content":q},{"role":"assistant","content":a}])
     messages.append({"role":"user","content":payload["message"]})
-    body={"model":MODEL,"store":False,"input":messages,"max_output_tokens":1200}
+    body={"model":MODEL,"store":False,"instructions":VLADIR_INSTRUCTIONS,"input":messages,"max_output_tokens":1200}
     # Reserve more of the fixed approved token budget for visible output.
     # Luna supports low reasoning effort; do not change other models.
     if MODEL == "gpt-6-luna":
