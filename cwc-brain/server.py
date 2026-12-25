@@ -75,20 +75,20 @@ def respond(payload):
     project, conv, req = (payload[k] for k in ("project_id","conversation_id","request_id"))
     try:data,approved_spec=context_request(payload)
     except ValueError as e:return 400,{"error":str(e)}
-    wallet_mode=bool(os.environ.get("CWC_BUDGET_GRANT"))
-    if not wallet_mode and not claim_grant(approved_spec):return 403,{"error":"owner_one_time_grant_required"}
-    reservation=None
-    if wallet_mode:
-        try:
-            reservation=budget_wallet.reserve(project+":"+conv+":"+req,len(data)+256,1200)
-        except budget_wallet.BudgetUnavailable as e:
-            return 403,{"error":str(e)}
     fingerprint=hashlib.sha256(payload["message"].encode()).hexdigest()
     with database() as db:
         old=db.execute("SELECT request_hash,answer,model,usage FROM turns WHERE project_id=? AND conversation_id=? AND request_id=?", (project,conv,req)).fetchone()
         if old:
             if old[0]!=fingerprint: return 409, {"error":"request_conflict"}
             return 200, {"answer":old[1],"model_id":old[2],"usage":json.loads(old[3]),"replayed":True}
+        wallet_mode=bool(os.environ.get("CWC_BUDGET_GRANT"))
+        if not wallet_mode and not claim_grant(approved_spec):return 403,{"error":"owner_one_time_grant_required"}
+        reservation=None
+        if wallet_mode:
+            try:
+                reservation=budget_wallet.reserve(project+":"+conv+":"+req,len(data)+256,1200)
+            except budget_wallet.BudgetUnavailable as e:
+                return 403,{"error":str(e)}
         request=urllib.request.Request("https://api.openai.com/v1/responses",data=data,
           headers={"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"],"Content-Type":"application/json"},method="POST")
         try:
