@@ -1,0 +1,19 @@
+name: CWC budget tests
+on:
+  pull_request:
+    paths:
+      - 'cwc-brain/**'
+      - '.github/workflows/cwc-budget-tests.yml'
+  push:
+    branches: [feat/cwc-budget-wallet]
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: pip install -r cwc-brain/requirements.txt
+      - run: python -m compileall -q cwc-brain
+      - run: cd cwc-brain && python -m unittest -v test_budget_wallet
