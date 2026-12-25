@@ -16,4 +16,4 @@ jobs:
           python-version: '3.12'
       - run: pip install -r cwc-brain/requirements.txt
       - run: python -m compileall -q cwc-brain
-      - run: cd cwc-brain && python -m unittest -v test_budget_wallet
+      - run: cd cwc-brain && python -m unittest -v test_budget_wallet test_personality
