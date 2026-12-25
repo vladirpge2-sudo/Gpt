@@ -3,6 +3,7 @@ import json, os, sqlite3, time, urllib.request, urllib.error, hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from hmac import compare_digest
 from refresh_store import issue_refresh, rotate_refresh, RefreshUnavailable, storage_status
+import budget_wallet
 
 MODEL = os.environ.get("CWC_MODEL", "gpt-4.1-mini")
 OAUTH_STARTUP_STATUS = {"oauth_refresh_storage":"unchecked","oauth_refresh_ready":False}
@@ -74,7 +75,14 @@ def respond(payload):
     project, conv, req = (payload[k] for k in ("project_id","conversation_id","request_id"))
     try:data,approved_spec=context_request(payload)
     except ValueError as e:return 400,{"error":str(e)}
-    if not claim_grant(approved_spec):return 403,{"error":"owner_one_time_grant_required","message":"Specific approval and current one-time owner grant required before any OpenAI request."}
+    wallet_mode=bool(os.environ.get("CWC_BUDGET_GRANT"))
+    if not wallet_mode and not claim_grant(approved_spec):return 403,{"error":"owner_one_time_grant_required"}
+    reservation=None
+    if wallet_mode:
+        try:
+            reservation=budget_wallet.reserve(project+":"+conv+":"+req,len(data)+256,1200)
+        except budget_wallet.BudgetUnavailable as e:
+            return 403,{"error":str(e)}
     fingerprint=hashlib.sha256(payload["message"].encode()).hexdigest()
     with database() as db:
         old=db.execute("SELECT request_hash,answer,model,usage FROM turns WHERE project_id=? AND conversation_id=? AND request_id=?", (project,conv,req)).fetchone()
@@ -91,6 +99,8 @@ def respond(payload):
         except Exception:
             return 503, {"error":"openai_unavailable"}
         usage=response.get("usage",{})
+        if reservation:
+            budget_wallet.settle(reservation[0],project+":"+conv+":"+req,usage)
         # Responses can include a fragment even when the reasoning budget is
         # exhausted. Do not report or cache that fragment as a completed turn.
         if response.get("status") != "completed":
@@ -255,9 +265,9 @@ class Handler(BaseHTTPRequestHandler):
             schema={"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")}}
             schema["properties"]["cost_authorized"]={"type":"boolean"}
             schema["required"]=["project_id","conversation_id","request_id","message","cost_authorized"]
-            return {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"connection_status","description":"Free read-only connectivity check; never calls OpenAI.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"prepare_reasoning","description":"Free preparation: calculates context hash and conservative token bound; never calls OpenAI. Use before requesting specific paid authorization.","inputSchema":{"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")},"required":["project_id","conversation_id","request_id","message"],"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"think_deeply","description":"Paid OpenAI Responses API call. First use prepare_reasoning, show estimated maximum cost, obtain explicit specific approval, then arm exactly one matching CWC_PAID_GRANT via authorized Render management connector. A boolean is not consent. Never retry paid execution automatically.","inputSchema":schema,"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}}]}}
+            return {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"connection_status","description":"Free read-only connectivity check; never calls OpenAI.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"prepare_reasoning","description":"Free preparation: calculates context hash and conservative token bound; never calls OpenAI. Use before requesting specific paid authorization.","inputSchema":{"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")},"required":["project_id","conversation_id","request_id","message"],"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"think_deeply","description":"Paid OpenAI Responses API call. First use prepare_reasoning, show estimated maximum cost, obtain explicit specific approval, then arm exactly one matching CWC_PAID_GRANT via authorized Render management connector. In wallet mode the owner has provisioned a cumulative budget on the server; calls reserve against it automatically. Without wallet mode, specific owner authorization is required. Never retry ambiguous paid execution automatically.","inputSchema":schema,"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="connection_status":
-            return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False,"model_id":MODEL,"one_time_owner_grant_required":True,"grant_present":bool(os.environ.get("CWC_PAID_GRANT")),"oauth_refresh_supported":True,**storage_status()})}]}}
+            return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False,"model_id":MODEL,"one_time_owner_grant_required":not bool(os.environ.get("CWC_BUDGET_GRANT")),"grant_present":bool(os.environ.get("CWC_PAID_GRANT")),"oauth_refresh_supported":True,**storage_status()})}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="prepare_reasoning":
             result=prepare_reasoning((p.get("params") or {}).get("arguments") or {})
             return {"jsonrpc":"2.0","id":rid,"result":{"isError":"error" in result,"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False)}]}}
@@ -266,7 +276,7 @@ class Handler(BaseHTTPRequestHandler):
             if os.environ.get("CWC_PAID_CALLS_ENABLED") != "1":
                 result={"error":"paid_calls_disabled_on_server"}
                 status=403
-            elif args.get("cost_authorized") is not True:
+            elif args.get("cost_authorized") is not True and not os.environ.get("CWC_BUDGET_GRANT"):
                 result={"error":"specific_paid_call_authorization_required"}
                 status=403
             else:
@@ -307,7 +317,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_json(200,self.mcp(payload))
         if os.environ.get("CWC_PAID_CALLS_ENABLED") != "1":
             return self.send_json(403, {"error":"paid_calls_disabled_on_server"})
-        if payload.get("cost_authorized") is not True:
+        if payload.get("cost_authorized") is not True and not os.environ.get("CWC_BUDGET_GRANT"):
             return self.send_json(403, {"error":"specific_paid_call_authorization_required"})
         status, result=respond(payload)
         self.send_json(status,result)
