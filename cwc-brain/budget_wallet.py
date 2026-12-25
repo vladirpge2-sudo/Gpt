@@ -4,7 +4,7 @@ Owner provisions CWC_BUDGET_GRANT as JSON {"id":"unique-id","usd_limit":"0.10"}.
 Pricing bounds must be configured explicitly in USD per million tokens.
 No caller can create or increase the grant. All reservations are transactional.
 """
-import os, json, decimal, ssl, time
+import os, json, decimal, time
 from contextlib import contextmanager
 D=decimal.Decimal
 class BudgetUnavailable(Exception): pass
@@ -15,7 +15,7 @@ def config():
         limit=D(str(g["usd_limit"]))
         inp=D(os.environ["CWC_MAX_INPUT_USD_PER_M"])
         out=D(os.environ["CWC_MAX_OUTPUT_USD_PER_M"])
-        if not isinstance(ident,str) or not 8<=len(ident)<=128 or limit<=0 or limit>D("100") or inp<=0 or out<=0:
+        if not isinstance(ident,str) or not 8<=len(ident)<=128 or not all(x.is_finite() for x in (limit,inp,out)) or limit<=0 or limit>D("100") or inp<=0 or out<=0:
             raise ValueError()
         return ident,limit,inp,out
     except (KeyError,ValueError,TypeError,decimal.InvalidOperation):
@@ -38,6 +38,8 @@ def db():
         raise BudgetUnavailable("budget_storage_unavailable") from None
 def reserve(request_key,input_tokens,output_tokens):
     ident,limit,inp,out=config()
+    if not isinstance(input_tokens,int) or not isinstance(output_tokens,int) or input_tokens<0 or output_tokens<0:
+        raise BudgetUnavailable("invalid_token_bound")
     upper=(D(input_tokens)*inp+D(output_tokens)*out)/D(1000000)
     with db() as conn:
         conn.execute("INSERT INTO public.cwc_budget(grant_id,limit_usd) VALUES (%s,%s) ON CONFLICT DO NOTHING",(ident,limit))
