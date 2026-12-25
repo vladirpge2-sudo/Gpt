@@ -77,5 +77,9 @@ def status():
     ident,limit,_,_=config()
     with db() as conn:
         row=conn.execute("SELECT used_usd FROM public.cwc_budget WHERE grant_id=%s",(ident,)).fetchone()
+    if row and D(row[0]) < 0:
+        raise BudgetUnavailable("budget_invalid_balance")
     used=row[0] if row else D(0)
-    return {"limit_usd":str(limit),"reserved_and_spent_usd":str(used),"available_usd":str(max(D(0),limit-used))}
+    if used > limit:
+        raise BudgetUnavailable("budget_over_limit")
+    return {"limit_usd":str(limit),"reserved_and_spent_usd":str(used),"available_usd":str(limit-used),"mode":"cumulative","currency":"USD"}
