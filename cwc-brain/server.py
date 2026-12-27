@@ -36,19 +36,19 @@ def context_request(payload):
     messages=[]
     for q,a in reversed(history):messages.extend([{"role":"user","content":q},{"role":"assistant","content":a}])
     messages.append({"role":"user","content":payload["message"]})
-    body={"model":MODEL,"store":False,"instructions":VLADIR_INSTRUCTIONS,"input":messages,"max_output_tokens":1200}
+    body={"model":MODEL,"store":False,"instructions":VLADIR_INSTRUCTIONS,"input":messages,"max_output_tokens":6000}
     # Reserve more of the fixed approved token budget for visible output.
     # Luna supports low reasoning effort; do not change other models.
     if MODEL == "gpt-6-luna":
         body["reasoning"]={"effort":"low"}
     data=json.dumps(body,ensure_ascii=False,separators=(",",":")).encode()
-    grant={"project_id":project,"conversation_id":conv,"request_id":req,"context_sha256":hashlib.sha256(data).hexdigest(),"model":MODEL,"max_output_tokens":1200}
+    grant={"project_id":project,"conversation_id":conv,"request_id":req,"context_sha256":hashlib.sha256(data).hexdigest(),"model":MODEL,"max_output_tokens":6000}
     return data,grant
 def prepare_reasoning(payload):
     try:
         data,grant=context_request(payload)
         # Conservative byte bound plus protocol overhead; no provider calls for estimates.
-        return {"grant_spec":grant,"input_token_upper_estimate":len(data)+256,"max_output_tokens":1200,"provider":"OpenAI Responses API","paid_call_requires_fresh_confirmation":True}
+        return {"grant_spec":grant,"input_token_upper_estimate":len(data)+256,"max_output_tokens":6000,"provider":"OpenAI Responses API","paid_call_requires_fresh_confirmation":True}
     except ValueError as e:return {"error":str(e)}
 def claim_grant(spec):
     try:
@@ -87,7 +87,7 @@ def respond(payload):
         reservation=None
         if wallet_mode:
             try:
-                reservation=budget_wallet.reserve(project+":"+conv+":"+req,len(data)+256,1200)
+                reservation=budget_wallet.reserve(project+":"+conv+":"+req,len(data)+256,6000)
             except budget_wallet.BudgetUnavailable as e:
                 return 403,{"error":str(e)}
         request=urllib.request.Request("https://api.openai.com/v1/responses",data=data,
