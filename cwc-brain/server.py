@@ -4,6 +4,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from hmac import compare_digest
 from refresh_store import issue_refresh, rotate_refresh, RefreshUnavailable, storage_status
 import budget_wallet
+import studio_web
 from personality import VLADIR_INSTRUCTIONS
 
 MODEL = os.environ.get("CWC_MODEL", "gpt-4.1-mini")
@@ -266,7 +267,16 @@ class Handler(BaseHTTPRequestHandler):
             schema={"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")}}
             schema["properties"]["cost_authorized"]={"type":"boolean"}
             schema["required"]=["project_id","conversation_id","request_id","message","cost_authorized"]
-            return {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"connection_status","description":"Free read-only connectivity check; never calls OpenAI.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"budget_status","description":"Read-only cumulative budget balance in USD; never calls OpenAI. Returns unavailable when grant or durable storage cannot be verified.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"prepare_reasoning","description":"Free preparation: calculates context hash and conservative token bound; never calls OpenAI. Use before requesting specific paid authorization.","inputSchema":{"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")},"required":["project_id","conversation_id","request_id","message"],"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"think_deeply","description":"Paid OpenAI Responses API call. First use prepare_reasoning, show estimated maximum cost, obtain explicit specific approval, then arm exactly one matching CWC_PAID_GRANT via authorized Render management connector. In wallet mode the owner has provisioned a cumulative budget on the server; calls reserve against it automatically. Without wallet mode, specific owner authorization is required. Never retry ambiguous paid execution automatically.","inputSchema":schema,"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}}]}}
+            result = {"jsonrpc":"2.0","id":rid,"result":{"tools":[{"name":"connection_status","description":"Free read-only connectivity check; never calls OpenAI.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"budget_status","description":"Read-only cumulative budget balance in USD; never calls OpenAI. Returns unavailable when grant or durable storage cannot be verified.","inputSchema":{"type":"object","properties":{},"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"prepare_reasoning","description":"Free preparation: calculates context hash and conservative token bound; never calls OpenAI. Use before requesting specific paid authorization.","inputSchema":{"type":"object","properties":{k:{"type":"string"} for k in ("project_id","conversation_id","request_id","message")},"required":["project_id","conversation_id","request_id","message"],"additionalProperties":False},"annotations":{"readOnlyHint":True,"openWorldHint":False},"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}},{"name":"think_deeply","description":"Paid OpenAI Responses API call. First use prepare_reasoning, show estimated maximum cost, obtain explicit specific approval, then arm exactly one matching CWC_PAID_GRANT via authorized Render management connector. In wallet mode the owner has provisioned a cumulative budget on the server; calls reserve against it automatically. Without wallet mode, specific owner authorization is required. Never retry ambiguous paid execution automatically.","inputSchema":schema,"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}],"_meta":{"securitySchemes":[{"type":"oauth2","scopes":[SCOPE]}]}}]}}
+            for tool in studio_web.mcp_tools():
+                tool["securitySchemes"]=[{"type":"oauth2","scopes":[SCOPE]}]
+                tool["_meta"]={"securitySchemes":tool["securitySchemes"]}
+                result["result"]["tools"].append(tool)
+            return result
+        if method=="tools/call" and (p.get("params") or {}).get("name") in ("studio_list_jobs","studio_update_job"):
+            params=p.get("params") or {}
+            result=studio_web.mcp_call(params["name"],params.get("arguments") or {})
+            return {"jsonrpc":"2.0","id":rid,"result":{"isError":"error" in result,"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False)}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="connection_status":
             return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False,"model_id":MODEL,"one_time_owner_grant_required":not bool(os.environ.get("CWC_BUDGET_GRANT")),"grant_present":bool(os.environ.get("CWC_PAID_GRANT")),"oauth_refresh_supported":True,**storage_status()})}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="budget_status":
@@ -292,6 +302,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"jsonrpc":"2.0","id":rid,"result":{"isError":status!=200,"content":[{"type":"text","text":json.dumps(result,ensure_ascii=False)}]}}
         return {"jsonrpc":"2.0","id":rid,"error":{"code":-32601,"message":"method_not_found"}}
     def do_GET(self):
+        if studio_web.handle(self,"GET",seal,unseal,MODEL): return
         request=urlsplit(self.path)
         if oauth_get(self,request.path,request.query): return
         if self.path == "/mcp":
@@ -301,7 +312,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/healthz":
             return self.send_json(200, {"status":"ok","enabled":os.environ.get("CWC_BRAIN_ENABLED")=="1",**OAUTH_STARTUP_STATUS})
         return self.send_json(404, {"error":"not_found"})
+    def do_OPTIONS(self):
+        if not studio_web.handle(self,"OPTIONS",seal,unseal,MODEL): self.send_json(404,{"error":"not_found"})
     def do_POST(self):
+        if studio_web.handle(self,"POST",seal,unseal,MODEL): return
         if oauth_post(self,urlsplit(self.path).path): return
         if self.path not in ("/v1/brain/turn","/mcp"):
             return self.send_json(404,{"error":"not_found"})
