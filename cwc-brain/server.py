@@ -25,6 +25,41 @@ def database():
 # An owner-controlled, short-lived Render management grant; never accepted from MCP callers.
 PAID_LOCK=__import__("threading").RLock()
 PAID_USED=set()
+# Luna uses the live official application's core; no copied persona.
+LUNA_PROJECT="incluia-luna"
+LUNA_URL="https://sisincluia.lovable.app/api/luna-mcp"
+def luna_context(payload):
+    if MODEL!="gpt-6-luna": raise ValueError("luna_model_mismatch")
+    try:
+        intent=json.loads(payload["message"])
+        if not isinstance(intent,dict) or set(intent)!={"operation","message"} or intent["operation"] not in ("chat","design_vocational_assessment","evaluate_vocational_responses") or not isinstance(intent["message"],str) or not intent["message"].strip(): raise ValueError()
+        raw=json.dumps(intent,ensure_ascii=False,separators=(",",":")).encode()
+        digest=hashlib.sha256(raw).hexdigest()
+        delegation=seal({"kind":"luna_delegate","exp":time.time()+60,"aud":LUNA_URL,"sha256":digest})
+        req=urllib.request.Request(LUNA_URL,data=raw,headers={"Authorization":"Bearer "+delegation,"Content-Type":"application/json"},method="POST")
+        # Do not forward a credential to another origin.
+        class NoRedirect(urllib.request.HTTPRedirectHandler):
+            def redirect_request(self,*args,**kwargs): return None
+        with urllib.request.build_opener(NoRedirect()).open(req,timeout=30) as res:
+            official=json.loads(res.read(250001))
+        if official.get("origin")!="IncluIA Original" or official.get("request_sha256")!=digest or official.get("model")!=MODEL or official.get("operation")!=intent["operation"] or not official.get("core_version") or official.get("student_records") is not False or official.get("input")!=intent["message"] or not isinstance(official.get("instructions"),str): raise ValueError()
+    except Exception:
+        raise ValueError("official_luna_context_unavailable") from None
+    body={"model":MODEL,"store":False,"instructions":official["instructions"],"input":intent["message"],"max_output_tokens":6000,"reasoning":{"effort":"low"}}
+    data=json.dumps(body,ensure_ascii=False,separators=(",",":")).encode()
+    grant={"project_id":payload["project_id"],"conversation_id":payload["conversation_id"],"request_id":payload["request_id"],"context_sha256":hashlib.sha256(data).hexdigest(),"model":MODEL,"max_output_tokens":6000,"luna_core_version":official["core_version"]}
+    return data,grant
+
+def verify_luna_delegation(handler):
+    try:
+        n=int(handler.headers.get("Content-Length","0"))
+        if not 0<n<=5000:raise ValueError()
+        payload=json.loads(handler.rfile.read(n))
+        d=unseal(payload.get("token",""),"luna_delegate")
+        valid=bool(d and d.get("aud")==LUNA_URL and isinstance(payload.get("sha256"),str) and compare_digest(d.get("sha256",""),payload["sha256"]))
+    except Exception:valid=False
+    return handler.send_json(200 if valid else 401,{"valid":valid})
+
 def context_request(payload):
     for key in ("project_id","conversation_id","request_id","message"):
         if not isinstance(payload.get(key),str) or not payload[key].strip():
@@ -32,6 +67,7 @@ def context_request(payload):
     if len(payload["message"])>12000 or any(len(payload[k])>256 for k in ("project_id","conversation_id","request_id")):
         raise ValueError("request_too_long")
     project,conv,req=(payload[k] for k in ("project_id","conversation_id","request_id"))
+    if project==LUNA_PROJECT:return luna_context(payload)
     with database() as db:
         history=db.execute("SELECT question,answer FROM turns WHERE project_id=? AND conversation_id=? ORDER BY created_at DESC LIMIT 8",(project,conv)).fetchall()
     messages=[]
@@ -49,7 +85,7 @@ def prepare_reasoning(payload):
     try:
         data,grant=context_request(payload)
         # Conservative byte bound plus protocol overhead; no provider calls for estimates.
-        return {"grant_spec":grant,"input_token_upper_estimate":len(data)+256,"max_output_tokens":6000,"provider":"OpenAI Responses API","paid_call_requires_fresh_confirmation":True}
+        return {"grant_spec":grant,"input_token_upper_estimate":len(data)+256,"max_output_tokens":6000,"provider":"OpenAI Responses API","paid_call_requires_fresh_confirmation":True,**({"origin":LUNA_URL,"core_version":grant["luna_core_version"],"model_inference_performed":False} if grant.get("luna_core_version") else {})}
     except ValueError as e:return {"error":str(e)}
 def claim_grant(spec):
     try:
@@ -81,6 +117,7 @@ def respond(payload):
     with database() as db:
         old=db.execute("SELECT request_hash,answer,model,usage FROM turns WHERE project_id=? AND conversation_id=? AND request_id=?", (project,conv,req)).fetchone()
         if old:
+            if project==LUNA_PROJECT:return 409,{"error":"luna_request_already_attempted_no_retained_text","retry_automatically":False}
             if old[0]!=fingerprint: return 409, {"error":"request_conflict"}
             return 200, {"answer":old[1],"model_id":old[2],"usage":json.loads(old[3]),"replayed":True}
         wallet_mode=bool(os.environ.get("CWC_BUDGET_GRANT"))
@@ -91,6 +128,11 @@ def respond(payload):
                 reservation=budget_wallet.reserve(project+":"+conv+":"+req,len(data)+256,6000)
             except budget_wallet.BudgetUnavailable as e:
                 return 403,{"error":str(e)}
+        if project==LUNA_PROJECT:
+            try:
+                db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?)",(project,conv,req,fingerprint,"","",MODEL,"{}",int(time.time())))
+                db.commit()
+            except sqlite3.IntegrityError:return 409,{"error":"luna_request_already_attempted_no_retained_text","retry_automatically":False}
         request=urllib.request.Request("https://api.openai.com/v1/responses",data=data,
           headers={"Authorization":"Bearer "+os.environ["OPENAI_API_KEY"],"Content-Type":"application/json"},method="POST")
         try:
@@ -113,6 +155,9 @@ def respond(payload):
                          "model_id":MODEL,"usage":usage,"replayed":False,"retry_automatically":False}
         answer="\n".join(part.get("text","") for item in response.get("output",[]) if item.get("type")=="message" for part in item.get("content",[]) if part.get("type")=="output_text")
         if not answer.strip(): return 502, {"error":"empty_model_response","model_id":MODEL,"usage":usage,"replayed":False,"retry_automatically":False}
+        if project==LUNA_PROJECT:
+            db.execute("UPDATE turns SET usage=? WHERE project_id=? AND conversation_id=? AND request_id=?",(json.dumps(usage),project,conv,req))
+            return 200,{"answer":answer,"author":"Luna — IncluIA","origin":LUNA_URL,"core_version":approved_spec["luna_core_version"],"response_id":response.get("id"),"model_id":MODEL,"usage":usage,"replayed":False,"persisted_text":False}
         db.execute("INSERT INTO turns VALUES (?,?,?,?,?,?,?,?,?)",(project,conv,req,fingerprint,payload["message"],answer,MODEL,json.dumps(usage),int(time.time())))
         return 200, {"answer":answer,"model_id":MODEL,"usage":usage,"replayed":False}
 
@@ -315,6 +360,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_OPTIONS(self):
         if not studio_web.handle(self,"OPTIONS",seal,unseal,MODEL): self.send_json(404,{"error":"not_found"})
     def do_POST(self):
+        if self.path=="/luna/verify":return verify_luna_delegation(self)
         if studio_web.handle(self,"POST",seal,unseal,MODEL): return
         if oauth_post(self,urlsplit(self.path).path): return
         if self.path not in ("/v1/brain/turn","/mcp"):
