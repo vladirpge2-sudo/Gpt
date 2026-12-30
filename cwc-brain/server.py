@@ -36,14 +36,21 @@ def luna_context(payload):
         raw=json.dumps(intent,ensure_ascii=False,separators=(",",":")).encode()
         digest=hashlib.sha256(raw).hexdigest()
         delegation=seal({"kind":"luna_delegate","exp":time.time()+60,"aud":LUNA_URL,"sha256":digest})
-        req=urllib.request.Request(LUNA_URL,data=raw,headers={"Authorization":"Bearer "+delegation,"Content-Type":"application/json"},method="POST")
+        req=urllib.request.Request(LUNA_URL,data=raw,headers={"Authorization":"Bearer "+delegation,"Content-Type":"application/json","Accept":"application/json","User-Agent":"CWC-Luna-MCP/1.0"},method="POST")
         # Do not forward a credential to another origin.
         class NoRedirect(urllib.request.HTTPRedirectHandler):
             def redirect_request(self,*args,**kwargs): return None
         with urllib.request.build_opener(NoRedirect()).open(req,timeout=30) as res:
             official=json.loads(res.read(250001))
-        if official.get("origin")!="IncluIA Original" or official.get("request_sha256")!=digest or official.get("model")!=MODEL or official.get("operation")!=intent["operation"] or not official.get("core_version") or official.get("student_records") is not False or official.get("input")!=intent["message"] or not isinstance(official.get("instructions"),str): raise ValueError()
-    except Exception:
+        checks={"origin":official.get("origin")=="IncluIA Original","hash":official.get("request_sha256")==digest,"model":official.get("model")==MODEL,"operation":official.get("operation")==intent["operation"],"core":bool(official.get("core_version")),"scope":official.get("student_records") is False,"input":official.get("input")==intent["message"],"instructions":isinstance(official.get("instructions"),str)}
+        if not all(checks.values()): raise ValueError("official_luna_contract_"+ "_".join(k for k,v in checks.items() if not v))
+    except urllib.error.HTTPError as exc:
+        raise ValueError("official_luna_http_"+str(exc.code)) from None
+    except ValueError as exc:
+        code=str(exc)
+        raise ValueError(code if code.startswith("official_luna_contract_") else "official_luna_invalid_response") from None
+    except Exception as exc:
+        print("Luna transport failure",type(exc).__name__,flush=True)
         raise ValueError("official_luna_context_unavailable") from None
     body={"model":MODEL,"store":False,"instructions":official["instructions"],"input":intent["message"],"max_output_tokens":6000,"reasoning":{"effort":"low"}}
     data=json.dumps(body,ensure_ascii=False,separators=(",",":")).encode()
