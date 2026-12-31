@@ -336,7 +336,7 @@ class Handler(BaseHTTPRequestHandler):
             return {"jsonrpc":"2.0","id":rid,"result":{"isError":"error" in result,
                 "content":[{"type":"text","text":json.dumps(result,ensure_ascii=False)}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="connection_status":
-            return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False,"model_id":MODEL,"one_time_owner_grant_required":not bool(os.environ.get("CWC_BUDGET_GRANT")),"grant_present":bool(os.environ.get("CWC_PAID_GRANT")),"oauth_refresh_supported":True,**storage_status()})}]}}
+            return {"jsonrpc":"2.0","id":rid,"result":{"content":[{"type":"text","text":json.dumps({"status":"connected","model_calls_enabled":os.environ.get("CWC_PAID_CALLS_ENABLED")=="1","memory_durable":False,"model_id":MODEL,"one_time_owner_grant_required":not bool(os.environ.get("CWC_BUDGET_GRANT")),"grant_present":bool(os.environ.get("CWC_PAID_GRANT")),"oauth_refresh_supported":True,"video":video_mcp.capabilities(),**storage_status()})}]}}
         if method=="tools/call" and (p.get("params") or {}).get("name")=="budget_status":
             try:
                 result=budget_wallet.status()
