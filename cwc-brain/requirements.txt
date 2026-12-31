@@ -1,2 +1,3 @@
 psycopg[binary]>=3.2.10,<3.4
 certifi>=2024.2.2,<2028
+imageio-ffmpeg==0.6.0
